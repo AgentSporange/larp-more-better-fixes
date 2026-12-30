@@ -33,6 +33,61 @@ struct Fence {
     /// Signalled whenever [`set`] publishes a new fence value so null-event
     /// blocking callers of `SetEventOnCompletion` wake without lost signals.
     changed: Condvar,
+    /// The highest value that a title queue was told to signal ([`asked`]). A wait up to it needs
+    /// nothing else.
+    asked: AtomicU64,
+}
+
+/// `LARP_SCOPE_WAIT=1`: a CPU wait of the title for a fence ends with the signal it asks for (off
+/// by default).
+///
+/// Through a rifle scope or binoculars, the title reads back results of the frame, and its thread
+/// waits for the fence behind them. LMB answers such a wait by completing everything in flight,
+/// including what was submitted after that fence, and submits nothing new meanwhile. That made a
+/// frame take three to four times as long. The signal arrives by itself once the work before it has
+/// completed, so it is enough to wait for that. Where no signal is pending (the value is written by
+/// the GPU, or by the title's own CPU code), everything is completed as before.
+///
+/// After Tequila by recompdev (commit 115680e6, GPL-3.0-or-later).
+fn scope_wait() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("LARP_SCOPE_WAIT")
+            .ok()
+            .as_deref()
+            .map(str::trim)
+            == Some("1");
+        if on {
+            tracing::info!(
+                "scope waits: a fence wait of the title ends with its own signal (LARP_SCOPE_WAIT)"
+            );
+        }
+        on
+    })
+}
+
+/// A title queue was told to signal `this` to `value`: whatever delays it, it arrives at [`set`].
+pub(crate) fn asked(this: This, value: u64) {
+    fence(this).asked.fetch_max(value, Ordering::AcqRel);
+}
+
+/// Logs how long such waits took: the 1st, the 10th, the 100th and so on.
+fn scope_waited(took: std::time::Duration) {
+    static TIMES: AtomicU64 = AtomicU64::new(0);
+    static US: AtomicU64 = AtomicU64::new(0);
+    static LONGEST: AtomicU64 = AtomicU64::new(0);
+    let us = took.as_micros() as u64;
+    let (all, longest) = (
+        US.fetch_add(us, Ordering::Relaxed) + us,
+        LONGEST.fetch_max(us, Ordering::Relaxed).max(us),
+    );
+    let times = TIMES.fetch_add(1, Ordering::Relaxed) + 1;
+    if 10u64.pow(times.ilog10()) == times {
+        tracing::info!(
+            "scope waits: {times} so far, {} us each and {longest} us the longest (LARP_SCOPE_WAIT)",
+            all / times
+        );
+    }
 }
 
 fn fence<'a>(this: This) -> &'a Fence {
@@ -54,7 +109,9 @@ pub(crate) extern "system" fn create(
         flags,
         waiters: Mutex::new(Vec::new()),
         changed: Condvar::new(),
+        asked: AtomicU64::new(0),
     });
+    scope_wait();
     object::hand_out(FENCE, fence, iid, &FENCE_IIDS, out)
 }
 
@@ -175,7 +232,7 @@ impl Fence {
     /// `self.waiters` when `value` has not been reached yet, then waits on
     /// `self.changed` under `self.waiters` so signals from [`set`] cannot be lost.
     fn wait_null_event_with(&self, value: u64, settle: impl FnOnce()) -> HRESULT {
-        if self.value.load(Ordering::Acquire) >= value {
+        if self.value.load(Ordering::Acquire) >= value || scope_wait() && self.wait_for_signal(value) {
             return S_OK;
         }
         settle();
@@ -185,6 +242,33 @@ impl Fence {
             .wait_while(waiters, |_| self.value.load(Ordering::Acquire) < value)
             .unwrap_or_else(|e| e.into_inner());
         S_OK
+    }
+
+    /// Waits for `value` while a queue signal is pending for it. Returns false if none is, or not
+    /// any more.
+    fn wait_for_signal(&self, value: u64) -> bool {
+        let began = std::time::Instant::now();
+        let reached = || self.value.load(Ordering::Acquire) >= value;
+        // A signal that is about to arrive costs no sleep.
+        while !reached() && began.elapsed() < std::time::Duration::from_micros(20) {
+            (0..32).for_each(|_| std::hint::spin_loop());
+        }
+        let mut waiters = self.waiters.lock().unwrap_or_else(|e| e.into_inner());
+        while !reached() {
+            if self.asked.load(Ordering::Acquire) < value {
+                return false;
+            }
+            // The title's CPU code can lower the value meanwhile, so this checks again now and
+            // then.
+            waiters = self
+                .changed
+                .wait_timeout(waiters, std::time::Duration::from_millis(2))
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+        drop(waiters);
+        scope_waited(began.elapsed());
+        true
     }
 }
 
@@ -238,6 +322,8 @@ fn publish(this: This, value: u64, monotonic: bool) {
         fence.value.fetch_max(value, Ordering::AcqRel).max(value)
     } else {
         fence.value.store(value, Ordering::Release);
+        // What queues were told before this no longer says what will arrive.
+        fence.asked.fetch_min(value, Ordering::AcqRel);
         value
     };
     if crate::perf_flags::opt_fence_wait() {
@@ -316,6 +402,39 @@ mod tests {
         fn drop(&mut self) {
             release(self.0);
         }
+    }
+
+    #[test]
+    fn a_wait_for_a_queues_signal_ends_with_it_and_one_without_does_not_begin() {
+        let f = Arc::new(TestFence::new(0));
+        assert!(!fence(f.ptr()).wait_for_signal(5), "nothing is to bring it");
+        asked(f.ptr(), 5);
+        assert!(!fence(f.ptr()).wait_for_signal(6));
+        let began = Instant::now();
+        let signaller = std::thread::spawn({
+            let f = Arc::clone(&f);
+            move || {
+                std::thread::sleep(Duration::from_millis(15));
+                set(f.ptr(), 5);
+            }
+        });
+        assert!(fence(f.ptr()).wait_for_signal(5) && began.elapsed() >= Duration::from_millis(14));
+        signaller.join().unwrap();
+        assert!(fence(f.ptr()).wait_for_signal(3), "there already");
+    }
+
+    #[test]
+    fn a_value_the_title_lowers_is_not_waited_for() {
+        let f = Arc::new(TestFence::new(5));
+        asked(f.ptr(), 9);
+        let waiter = std::thread::spawn({
+            let f = Arc::clone(&f);
+            move || fence(f.ptr()).wait_for_signal(8)
+        });
+        std::thread::sleep(Duration::from_millis(10));
+        signal_cpu(f.ptr(), 2);
+        assert!(!waiter.join().unwrap());
+        assert_eq!(value(f.ptr()), 2);
     }
 
     fn wait_until_true(flag: &AtomicBool, timeout: Duration) -> bool {
