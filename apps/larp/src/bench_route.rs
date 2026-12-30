@@ -19,6 +19,7 @@
 //! - `clock <at_sec> <h> <m> <s>`               scheduled zone clock change
 //! - `weather <name_or_hash>`                   sets zone weather at t=0 (JOAAT name or u32/0x hash)
 //! - `weather <at_sec> <name_or_hash>`          scheduled zone weather change
+//! - `shot <at_sec>`                            the picture as shown is saved to `LARP_SCREENSHOTS`
 //! - `point <t_sec> <x> <y> <z> <pitch> <yaw>`  camera keyframe (`p` shorthand alias also accepted)
 
 use std::cmp::Reverse;
@@ -108,6 +109,7 @@ pub struct Zone {
     pub settle: Option<f32>,
     pub clock: Vec<ClockEvent>,
     pub weather: Vec<WeatherEvent>,
+    pub shots: Vec<f32>,
     /// `[t_sec, x, y, z, pitch_deg, yaw_deg]`
     pub points: Vec<[f32; 6]>,
 }
@@ -238,6 +240,7 @@ pub fn parse_route(text: &str) -> Result<Route, String> {
                     settle: None,
                     clock: Vec::new(),
                     weather: Vec::new(),
+                    shots: Vec::new(),
                     points: Vec::new(),
                 });
                 explicit_durations.push(explicit);
@@ -294,6 +297,10 @@ pub fn parse_route(text: &str) -> Result<Route, String> {
                 };
                 zone.weather.push(ev);
             }
+            "shot" => {
+                let zone = route.zones.last_mut().ok_or_else(bad)?;
+                zone.shots.push(parse_f32(0)?.max(0.0));
+            }
             "point" | "p" => {
                 let zone = route.zones.last_mut().ok_or_else(bad)?;
                 if rest.len() != 6 {
@@ -334,6 +341,7 @@ pub fn parse_route(text: &str) -> Result<Route, String> {
         }
         z.clock.sort_by(|a, b| a.at_sec.total_cmp(&b.at_sec));
         z.weather.sort_by(|a, b| a.at_sec.total_cmp(&b.at_sec));
+        z.shots.sort_by(f32::total_cmp);
     }
     Ok(route)
 }
@@ -833,6 +841,8 @@ struct State {
     all_frames: Vec<f32>,
     clock_done: usize,
     weather_done: usize,
+    shots_done: usize,
+    place: settled::Place,
     election: Election,
     election_started: Option<Instant>,
     owner: Option<u32>,
@@ -871,6 +881,8 @@ impl State {
             all_frames: Vec::new(),
             clock_done: 0,
             weather_done: 0,
+            shots_done: 0,
+            place: Default::default(),
             election: Election::default(),
             election_started: None,
             owner: None,
@@ -942,6 +954,14 @@ pub fn active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
 }
 
+/// Starts flying `route`.
+pub fn begin(route: Route) {
+    larp_hle::modules::gameinput::advance::wait_for_world();
+    *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(State::new(route));
+    qa_remote::set_route_state(qa_remote::ROUTE_WAIT_WORLD, 0, 1000, 0);
+    ACTIVE.store(true, Ordering::Release);
+}
+
 /// Loads `LARP_BENCH_ROUTE` once at startup (no-op when unset).
 pub fn init() {
     let Some(path) = env_route_path() else {
@@ -972,9 +992,7 @@ pub fn init() {
                 fixed_dt = ?route.fixed_dt,
                 "bench_route: loaded"
             );
-            *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(State::new(route));
-            qa_remote::set_route_state(qa_remote::ROUTE_WAIT_WORLD, 0, 1000, 0);
-            ACTIVE.store(true, Ordering::Release);
+            begin(route);
         }
         Err(err) => {
             mark_error(&format!("failed to load {}: {err}", path.display()));
@@ -1077,6 +1095,7 @@ unsafe fn apply_conditions(base: usize, s: &mut State, zone: usize, t: f32) {
             )
         };
         qa_remote::set_clock(ev.hour, ev.minute, ev.second);
+        crate::test_drive::take_clock(ev.hour, ev.minute);
         s.clock_done += 1;
     }
     while let Some(ev) = z.weather.get(s.weather_done) {
@@ -1092,7 +1111,21 @@ unsafe fn apply_conditions(base: usize, s: &mut State, zone: usize, t: f32) {
                 )
             };
         }
+        crate::test_drive::take_weather(ev.hash);
         s.weather_done += 1;
+    }
+}
+
+#[path = "settled.rs"]
+mod settled;
+
+/// The screenshots that are due, taken as by F11.
+fn take_shots(s: &mut State, zone: usize, t: f32) {
+    let z = &s.route.zones[zone];
+    while z.shots.get(s.shots_done).is_some_and(|&at| at <= t) {
+        s.shots_done += 1;
+        larp_gpu::hdrshot::key();
+        eprintln!("bench_route: zone {} '{}': a picture at {t:.1} s", zone + 1, z.name);
     }
 }
 
@@ -1314,6 +1347,8 @@ unsafe fn enter_zone(base: usize, s: &mut State, zone: usize, now: Instant) {
 
     s.clock_done = 0;
     s.weather_done = 0;
+    s.shots_done = 0;
+    s.place = Default::default();
     s.prev_target = None;
     s.adherence = ZoneAdherence::default();
     s.takeover = TakeoverWatch::default();
@@ -1446,6 +1481,7 @@ unsafe fn step_locked(base: usize) {
             let since = match shown_since {
                 Some(t0) => t0,
                 None => {
+                    larp_hle::modules::gameinput::advance::world_shows();
                     eprintln!(
                         "bench_route: world shown; entering zone 1 in {:.1}s",
                         s.route.start
@@ -1499,6 +1535,8 @@ unsafe fn step_locked(base: usize) {
             let settled = s.settled(settle_frames, settled_sec, settle_sec);
             let ready = if s.route.fixed_dt.is_some() {
                 settled
+            } else if !s.route.zones[zone].shots.is_empty() {
+                s.place.go(base, real_dt, settled, &s.route.zones[zone].name)
             } else {
                 stream.ready(real_dt, now, settled, larp_gpu::texevents::made_count())
             };
@@ -1555,6 +1593,7 @@ unsafe fn step_locked(base: usize) {
             s.frames.push(real_dt * 1000.0);
 
             unsafe { apply_conditions(base, s, zone, t) };
+            take_shots(s, zone, t);
             let (pos, pitch, yaw) = sample_path(&s.route.zones[zone].points, t);
             let velocity = unsafe { place_camera(base, s, pos, pitch, yaw, step_dt) };
             let rendered = unsafe { query_rendered_cam_coord(base) };
@@ -1668,6 +1707,16 @@ mod tests {
         assert_eq!(
             z0.weather,
             vec![WeatherEvent { at_sec: 0.0, hash: larp_weather::brain::hash::SUNNY }]
+        );
+
+        assert!(z0.shots.is_empty());
+        let still =
+            parse_route("route r\nzone a 8\nshot 6\nshot 2.5\np 0 1 2 3 0 0\np 8 1 2 3 0 0\n")
+                .expect("a picture");
+        assert_eq!(still.zones[0].shots, [2.5, 6.0]);
+        assert!(
+            parse_route("shot 1\nzone a 8\np 0 1 2 3 0 0\np 8 1 2 3 0 0\n").is_err(),
+            "outside a zone"
         );
 
         let z1 = &r.zones[1];

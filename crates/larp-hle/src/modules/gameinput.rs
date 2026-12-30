@@ -24,6 +24,7 @@ use super::xasync::{E_INVALIDARG, E_NOTIMPL};
 use super::xgameruntime::{HRESULT, S_OK};
 use crate::{HleExport, HleModule};
 
+pub mod advance;
 mod band;
 mod feedback;
 mod feel;
@@ -1226,6 +1227,7 @@ impl Hub {
         let native_kbm = !isolated && mouse::native_kbm_active();
         let truekeys = !isolated && mouse::truekeys_active();
         let mnk_disabled = mouse::live_disabled_by_user();
+        advance::add(&mut pads, &mut keys, blocked);
         let events = self.state().poll_with_mode(
             &self.devices,
             pads,

@@ -250,11 +250,21 @@ pub extern "win64" fn nvi_register_ped_hook_v1(
 
 pub(crate) fn start_route(base: usize) {
     crate::bench_route::init();
-    if !crate::bench_route::active() {
+    if let Some(&(globals, _)) = WEATHER_GLOBALS.get() {
+        crate::test_drive::init(globals);
+    }
+    if !crate::bench_route::active() && !crate::test_drive::active() {
         return;
     }
     if base == 0 || ORIG_PLAYER_PED_ID.load(Ordering::Acquire) == 0 {
-        crate::bench_route::mark_error("PLAYER_PED_ID is not bound");
+        if crate::test_drive::active() {
+            tracing::warn!(
+                "test drive: no access to the title's scripts, so weather, time and police are not controlled"
+            );
+        }
+        if crate::bench_route::active() {
+            crate::bench_route::mark_error("PLAYER_PED_ID is not bound");
+        }
         return;
     }
     TITLE_BASE.store(base, Ordering::Release);
@@ -267,6 +277,9 @@ unsafe fn is_script_call(ctx: *mut c_void) -> bool {
 unsafe fn step_route(ctx: *mut c_void) {
     if warp::pending() && unsafe { is_script_call(ctx) } {
         unsafe { warp::step() };
+    }
+    if crate::test_drive::active() && unsafe { is_script_call(ctx) } {
+        crate::test_drive::on_script_tick(TITLE_BASE.load(Ordering::Acquire));
     }
     if crate::bench_route::active() && unsafe { is_script_call(ctx) } {
         crate::bench_route::on_script_tick(TITLE_BASE.load(Ordering::Acquire));

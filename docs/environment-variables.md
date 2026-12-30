@@ -216,3 +216,9 @@ Every switch in this section is off by default. [docs/fixes-and-options.md](fixe
 | `LARP_SPEEDOMETER_UNIT` | `mph`, `kmh` | `mph` | Unit of the speedometer. Also in `F10`. |
 | `LARP_HUD_SHOWS` | `vram`, `fps` | unset (everything) | Shortens the compact performance line to the frame rate and the video memory, or to the frame rate alone. Also `F10` → **Compact Line Shows**. |
 | `LARP_DRIVE_HUD` | `<name>:<minutes>` | unset | Times a benchmark drive and shows its name and the time left. The clock starts when the vehicle moves and stops in menus. A name may end in ` \| <what to watch>`. |
+| `LARP_TEST_WEATHER` | `<name>` (e.g. `sunny`) | unset | Holds one weather outside missions. Set `LARP_WEATHER=off` along with it. |
+| `LARP_TEST_CLOCK` | `<hour>[:<minute>]` | unset | Holds one time of day outside missions. |
+| `LARP_TEST_CALM` | `0`, `1` | `0` | Keeps the wanted level at zero outside missions. |
+| `LARP_TEST_RECORD` | `<file>` | unset | Records the camera path of a drive for `LARP_BENCH_ROUTE`. |
+| `LARP_TEST_PREVIEW` | `<seconds>` | unset | Replays the last part of the recorded path once the time of `LARP_DRIVE_HUD` is up. |
+| `LARP_TEST_ADVANCE` | `0`, `1` | `0` | With `LARP_BENCH_ROUTE`: presses Cross (A) at the title's first screen until the world is visible, for unattended flights. |

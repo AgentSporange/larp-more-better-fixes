@@ -57,6 +57,7 @@ mod flag_child;
 mod spawn_spot;
 #[path = "native/subrender.rs"]
 mod subrender;
+mod test_drive;
 mod thread_policy;
 #[path = "native/title_opt.rs"]
 mod title_opt;
