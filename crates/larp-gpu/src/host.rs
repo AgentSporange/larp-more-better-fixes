@@ -15,6 +15,7 @@ pub(crate) mod sendprep;
 pub(crate) mod slow_submit;
 pub(crate) mod submit_batch;
 mod submit_workers;
+mod uploads;
 mod vblanks;
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -302,6 +303,14 @@ unsafe fn execute_lists(queue: &ID3D12CommandQueue, lists: &[Option<ID3D12Comman
 /// is not yet signalled behind: signalled where the next host submission's
 /// queue goes behind them ([`Host::behind_copies`]).
 static COPIES_UNSIGNALLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Marks the copies as not signalled yet. Not from the upload thread: that was done when they were
+/// handed over to it.
+fn copies_unsignalled() {
+    if !uploads::here() {
+        COPIES_UNSIGNALLED.store(true, Ordering::Relaxed);
+    }
+}
 
 /// Since the last frame line: host submissions whose queue was to go behind
 /// copies of the copy queue it was not behind yet ([`Host::behind_copies`]),
@@ -12576,6 +12585,10 @@ impl Host {
         if copies.is_empty() {
             return;
         }
+        if uploads::copies(number, copies) {
+            copies_unsignalled();
+            return;
+        }
         struct CopyPhaseGuard(u64);
         impl Drop for CopyPhaseGuard {
             fn drop(&mut self) {
@@ -12675,10 +12688,10 @@ impl Host {
                             let mut waits = self.copy_waited.lock().unwrap_or_else(|e| e.into_inner());
                             waits.sent(copies.iter().map(|copy| copy.shadow));
                             execute_lists(&self.copy_queue, &[Some(cmd)]);
-                            COPIES_UNSIGNALLED.store(true, Ordering::Relaxed);
+                            copies_unsignalled();
                         } else {
                             execute_lists(&self.copy_queue, &[Some(cmd)]);
-                            COPIES_UNSIGNALLED.store(true, Ordering::Relaxed);
+                            copies_unsignalled();
                         }
                         Ok(())
                     })
@@ -12726,12 +12739,12 @@ impl Host {
                 for (_, cmd, _) in &prepared {
                     execute_lists(&self.copy_queue, &[Some(cmd.clone())]);
                 }
-                COPIES_UNSIGNALLED.store(true, Ordering::Relaxed);
+                copies_unsignalled();
             } else {
                 for (_, cmd, _) in &prepared {
                     execute_lists(&self.copy_queue, &[Some(cmd.clone())]);
                 }
-                COPIES_UNSIGNALLED.store(true, Ordering::Relaxed);
+                copies_unsignalled();
             }
         });
         for (small, _cmd, local) in prepared {
@@ -12886,7 +12899,7 @@ impl Host {
         }
         let value = self.copy_sent.load(Ordering::Acquire) + 1;
         // SAFETY: our queue and its fence.
-        if let Err(e) = unsafe { self.copy_queue.Signal(&self.copy_fence, value) } {
+        if !uploads::signal(value) && let Err(e) = unsafe { self.copy_queue.Signal(&self.copy_fence, value) } {
             fail(format_args!("the copy queue's fence could not be signalled ({e})"));
         }
         self.copy_sent.store(value, Ordering::Release);
@@ -15157,7 +15170,7 @@ impl Host {
         self.order(COMPUTE, value, WHY_SHARED);
         if !point.complete() {
             // SAFETY: this graphics signal follows the earlier copy signal.
-            if let Err(e) = unsafe { self.copy_queue.Wait(&point.fence, value) } {
+            if !uploads::wait(&point.fence, value) && let Err(e) = unsafe { self.copy_queue.Wait(&point.fence, value) } {
                 fail(format_args!("copy queue could not wait for M6 transfer ({e})"));
             }
         }
@@ -16003,7 +16016,7 @@ impl Host {
         }
         // SAFETY: our queue and a fence of ours, at a value whose signal is
         // on the graphics queue.
-        if let Err(e) = unsafe { self.copy_queue.Wait(&self.tiles_fence, value) } {
+        if !uploads::wait(&self.tiles_fence, value) && let Err(e) = unsafe { self.copy_queue.Wait(&self.tiles_fence, value) } {
             fail(format_args!("the copy queue could not be told to wait for the tile mappings ({e})"));
         }
         crate::pieces::copies_waited();
