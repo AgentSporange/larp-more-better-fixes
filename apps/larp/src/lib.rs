@@ -3,6 +3,7 @@
 #![cfg(windows)]
 
 mod advisor;
+mod script_guard;
 mod agility;
 #[path = "native/async_lend.rs"]
 pub(crate) mod async_lend;

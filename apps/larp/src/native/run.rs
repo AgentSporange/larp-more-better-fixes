@@ -573,6 +573,7 @@ pub fn run(
         larp_hle::modules::lifecycle::log_at_exit(crate::async_lend::log_exit_summary);
     }
     crate::buffer_deadline::install(&rva_hash_hex, image.base())?;
+    crate::script_guard::install(&rva_hash_hex, image.base());
     crate::mesh_producer::start(image.base());
     crate::start_pool::install();
     // Start only after setup succeeds, immediately before title code runs.

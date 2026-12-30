@@ -246,3 +246,4 @@ Every switch in this section is off by default. [docs/fixes-and-options.md](fixe
 | `LARP_VISIBLE_LIST` | `0`, `1` | `0` | Bounds checks for the title's lists of visible instances (build 1.0.2.1). |
 | `LARP_START_POOL` | `0`, `1` | `0` | Waits for a per-frame pool that is used before it is initialised, instead of stopping at start-up (build 1.0.2.1). |
 | `LARP_NODE_LOCKS` | `0`, `1` | `0` | Releases the lock of an animation step that is cancelled between its two halves (build 1.0.2.1). |
+| `LARP_SCRIPT_GUARD` | `0`, `1` | `0` | Null-object guards for the mission script interpreter (build 1.0.2.1). |
