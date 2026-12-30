@@ -385,12 +385,15 @@ fn archive(objects: &[PathBuf], lib: &Path) {
 }
 
 fn build_opus(compiler: Compiler, out_dir: &Path) {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
+    // Not canonicalised: on Windows that gives a verbatim path (`\\?\C:\...`), in which clang-cl does
+    // not find headers that are included with a forward slash, such as "x86/vq_sse.h".
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = manifest
+        .ancestors()
+        .nth(2)
+        .unwrap_or(manifest)
         .join("third-party")
         .join("opus-1.5.2");
-    let root = root.canonicalize().unwrap_or(root);
     println!("cargo:rerun-if-changed={}", root.display());
     assert!(
         root.join("include").join("opus.h").exists(),

@@ -1,0 +1,52 @@
+# A trial of the build on GitHub's Windows machines. This branch is deleted afterwards.
+name: Trial
+on:
+  push:
+    branches: [trial]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare
+        shell: pwsh
+        run: |
+          rustup toolchain install
+          rustc --version
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set INCLUDE" | Where-Object { $_ -like 'INCLUDE=*' } | Add-Content $env:GITHUB_ENV
+          if (Test-Path "$env:ProgramFiles\LLVM\bin\clang-cl.exe") { "$env:ProgramFiles\LLVM\bin" | Add-Content $env:GITHUB_PATH }
+          $none = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\no-shaders"
+          "LARP_SHADERS_DIR=$($none.FullName)" | Add-Content $env:GITHUB_ENV
+      - name: Build
+        shell: pwsh
+        env:
+          RUSTFLAGS: -C target-cpu=x86-64-v3
+          CARGO_PROFILE_RELEASE_DEBUG: "0"
+          CARGO_TERM_COLOR: never
+        run: |
+          clang-cl --version
+          cargo build --release --locked --target x86_64-pc-windows-msvc -p larp --lib 2>&1 | ForEach-Object { "$_" } | Tee-Object build.log
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $dll = "target\x86_64-pc-windows-msvc\release\larp_runtime.dll"
+          "size $((Get-Item $dll).Length)" | Tee-Object -Append build.log
+          "sha256 $((Get-FileHash $dll).Hash)" | Tee-Object -Append build.log
+          $dumpbin = Get-ChildItem "$env:ProgramFiles\Microsoft Visual Studio\2022\*\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1
+          & $dumpbin /exports $dll | Select-String "nvi_runtime_init_v1|D3D12SDK" | Tee-Object -Append build.log
+          & $dumpbin /dependents $dll | Tee-Object -Append build.log
+      - name: Keep the results
+        if: always()
+        shell: pwsh
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          New-Item -ItemType Directory -Force results | Out-Null
+          Copy-Item build.log results\ -ErrorAction SilentlyContinue
+          git checkout --orphan trial-build
+          git reset -q
+          git add -f results
+          git commit -q -m "Results of the trial build"
+          git push -f origin trial-build
