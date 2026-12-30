@@ -2166,7 +2166,16 @@ impl Read {
                     && let Some(taken) = taken(r.layout, r.flags, made_flags, format, samples)
                 {
                     note_taken(taken, copy, r.sub, r.layout[1]);
-                    let verdict = judged(mode, self.direct, taken, &Discarded::of(copy, made_flags, tenure, self.direct));
+                    let verdict = if taken == Taken::Copied && zero_copies_left_out() {
+                        Verdict::Untouched
+                    } else {
+                        judged(
+                            mode,
+                            self.direct,
+                            taken,
+                            &Discarded::of(copy, made_flags, tenure, self.direct),
+                        )
+                    };
                     verdict.count();
                     if !self.direct && verdict.refuses_zero() {
                         crate::queues::record_compute_fallback_direct(
@@ -3894,6 +3903,29 @@ pub(crate) fn discard_zero_mode() -> DiscardZeroMode {
             tracing::info!(?mode, "barriers: discard zeroing scope overridden (LARP_DISCARD_ZERO)");
         }
         mode
+    })
+}
+
+/// Whether the copies that zero unordered-access textures of the alias pool are left out
+/// (`LARP_ZERO_COPIES=0`; by default LMB makes them).
+///
+/// Such a texture is zeroed by a copy, with a wait for all preceding GPU work and two more barriers
+/// around it. In a benchmark flight on an 8 GB card that was some 180 copies and 200 MB per frame.
+/// Clancy measured a fifth of the frame rate for the copies on a card run as 8 GB (37.9 to 29.9
+/// FPS, against 36.7 with the clears alone) and leaves them out by default (`zeros_mode` in its
+/// `barriers.rs`, GPL-3.0-or-later). Render targets are still zeroed here: those are fast clears,
+/// and the title was seen to read unwritten data among them. On a card without aliasing LMB does
+/// not zero the others either.
+fn zero_copies_left_out() -> bool {
+    static OUT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OUT.get_or_init(|| {
+        let out = std::env::var("LARP_ZERO_COPIES").is_ok_and(|v| v.trim() == "0");
+        if out {
+            tracing::info!(
+                "alias pool: no zeroing copies for unordered-access textures (LARP_ZERO_COPIES=0)"
+            );
+        }
+        out
     })
 }
 
