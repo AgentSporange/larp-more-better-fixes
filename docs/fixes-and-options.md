@@ -166,6 +166,18 @@ Average FPS on the PC above, whose graphics card is the limit, in scripted fligh
 
 A change smaller than its margin cannot be told from chance. The last four switches have only been measured together, so it is not known which one is responsible. They are kept for anyone who wants to find out. The other fixes were on throughout and have not been measured one by one.
 
+## Experimental
+
+These five are only on the branch `untested`. They have not been run in-game with their switch on. Expect crashes or rendering errors.
+
+| Switch | What it does | Commit |
+|---|---|---|
+| `LARP_SCOPE_WAIT=1` | Shorter waits through rifle scopes and binoculars | [`20dbad1`](https://github.com/AgentSporange/larp-more-better-fixes/commit/20dbad1076460f717575e84a482244a0f8c6b733) |
+| `LARP_FG_BESIDE=1` | FSR frame generation on a compute queue of its own | [`dbe6297`](https://github.com/AgentSporange/larp-more-better-fixes/commit/dbe6297edf90918057390a79038ca8ddc9a1528b) |
+| `LARP_CARD_TABLE=1` | The complete GPU time table in the log | [`03c5fe9`](https://github.com/AgentSporange/larp-more-better-fixes/commit/03c5fe98fc457cfc50a56be6bf61a27689fcfaa5) |
+| `LARP_POOL_OWN=<MB>` | Committed memory for render targets | [`8fa6761`](https://github.com/AgentSporange/larp-more-better-fixes/commit/8fa6761c1f0a84bfb3411575b82c36110dca3607) |
+| `LARP_D3D_BG_WORK=1`, `LARP_DRIVER_TUNING=1` | Driver-side measurements and recompilation of shaders | [`34246e5`](https://github.com/AgentSporange/larp-more-better-fixes/commit/34246e5eda8da97445403da55efb4fb10d3cbfeb) |
+
 ## Verification
 
 - **Every commit type-checks** for `x86_64-pc-windows-msvc` (`cargo check -p larp --lib`), so the history can be bisected.
