@@ -266,3 +266,4 @@ Every switch in this section is off by default. [docs/fixes-and-options.md](fixe
 | `LARP_POOL_REUSE` | `0`, `1` | `0` | After a settings change, a new alias pool layout takes a heap that the title has released, if it fits. |
 | `LARP_BURST_GUARD` | `0`, `1` | `0` | Clamps the dispatches of explosion particles close to the camera. |
 | `LARP_FILM_SOUND` | `0`, `1` | `0` | In-game movies with sound stay in real time and skip late frames, so that their sound is complete at low frame rates (#1077). |
+| `LARP_POOL_ALL` | `0`, `1` | `0` | Aliases the inputs of DLSS Ray Reconstruction while it is off. Switching it on then needs a restart. Not recommended yet. |

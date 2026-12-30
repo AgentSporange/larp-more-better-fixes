@@ -1395,6 +1395,33 @@ fn exempt_from_pool(object: usize, desc: &D3D12_RESOURCE_DESC, rr_enabled: bool)
     }
 }
 
+/// Whether the inputs of DLSS Ray Reconstruction (albedo, roughness, depth and the reflection
+/// targets) get memory of their own. LMB does that on every card that supports Ray Reconstruction,
+/// so that F10 can switch it on at any time; on an 8 GB card at 1712x960 that takes some 300 MB,
+/// whether it is used or not. With `LARP_POOL_ALL=1` it is only done while Ray Reconstruction is
+/// asked for, and they are aliased otherwise, as on every other card. (Switching to it then needs a
+/// restart of the title.)
+fn targets_apart() -> bool {
+    static ALL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let all = *ALL.get_or_init(|| {
+        let all = std::env::var("LARP_POOL_ALL").is_ok_and(|v| v.trim() == "1");
+        if all {
+            let (asked, could) = (crate::dlss::rr_requested(), crate::dlss::rr_capable());
+            tracing::info!(
+                asked,
+                could,
+                "alias pool: inputs of Ray Reconstruction are aliased too (LARP_POOL_ALL)"
+            );
+        }
+        all
+    });
+    if all {
+        crate::dlss::rr_requested()
+    } else {
+        crate::dlss::rr_capable()
+    }
+}
+
 fn place(
     address: usize, object: Option<usize>, desc: &D3D12_RESOURCE_DESC,
 ) -> Option<Where> {
@@ -1403,7 +1430,7 @@ fn place(
     if !crate::cardmem::share_pool() && !crate::cardmem::may_share_by_need() {
         return None;
     }
-    let rr_enabled = crate::dlss::rr_capable();
+    let rr_enabled = targets_apart();
     let mut g = state();
     let s = g.as_mut()?;
     if placement != crate::regions::pool_placements() {
@@ -1989,7 +2016,7 @@ fn lay_out(
     .is_ok()
         && options.ResourceHeapTier.0 >= D3D12_RESOURCE_HEAP_TIER_2.0;
     let tier = options.TiledResourcesTier.0;
-    let rr_enabled = crate::dlss::rr_capable();
+    let rr_enabled = targets_apart();
     let mut ones = Vec::new();
     let mut by_page: HashMap<[usize; 2], Vec<usize>> = HashMap::new();
     let mut pages_of: Vec<Vec<[usize; 2]>> = Vec::new();
