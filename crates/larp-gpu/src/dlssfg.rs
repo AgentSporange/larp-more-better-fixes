@@ -730,6 +730,7 @@ pub fn prepare() -> Vec<String> {
             n => format!("by {name} at the start, {n} generated to each frame ({}x)", n + 1),
         },
     ));
+    crate::host::own_waits();
     lines
 }
 
@@ -4518,6 +4519,11 @@ fn present_frame(
     let mvf_present_seq = crate::qa_remote::present_seq().wrapping_add(1);
     let slot_read = p.batches[slot].as_ref().map_or(0, |b| b.read);
     let after_shown = slot_read.max(p.warp_read);
+    host.wait_for_compute_on(
+        std::iter::once(shown)
+            .chain(over.iter().map(|plane| plane.0))
+            .map(|t| std::ptr::from_ref(t) as usize),
+    );
     let run_outcome = p.run(host, after_shown, |list| {
         if each != 0 && feature.is_none() {
             made = Some(make_feature(list, wanted).map(Arc::new));

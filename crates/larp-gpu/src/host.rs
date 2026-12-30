@@ -9279,6 +9279,40 @@ fn across(
     across_with_narrow(queue, t, flights, waited, floor, crate::perf_flags::async_narrow_untold())
 }
 
+/// Whether the frame generation list waits for compute work on what it reads
+/// ([`Host::wait_for_compute_on`]).
+pub(crate) fn own_waits() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = matches!(
+            std::env::var("LARP_FG_WAITS")
+                .ok()
+                .as_deref()
+                .map(str::trim),
+            Some("1" | "on")
+        );
+        if on {
+            tracing::info!(
+                "frame generation: waits for compute work on the frame it reads (LARP_FG_WAITS)"
+            );
+        }
+        on
+    })
+}
+
+/// The compute queue's fence value that a list touching `own` has to wait for: that of the newest
+/// of `flights` (oldest first) that shares a resource with it ([`meet`]), or whose resources are
+/// not known; 0 if there is none, which asks for no wait. Unlike [`across`], it does not wait for
+/// flights that name none of these textures, for the sake of what a list may reach through a view
+/// picked from a heap: this list names everything it uses.
+fn own_behind(own: &Touch, flights: &[(u64, Option<&Touch>)]) -> u64 {
+    flights
+        .iter()
+        .rev()
+        .find(|(_, other)| other.is_none_or(|other| meet(own, other).order))
+        .map_or(0, |&(fence, _)| fence)
+}
+
 pub(crate) fn send_can_narrow(kind: usize) -> bool {
     matches!(
         kind,
@@ -16286,6 +16320,31 @@ impl Host {
         // landing wakes: not here, on the thread the frame waits for, nor
         // on the relay, whose landings every settle waits for.)
         drop(submitted);
+    }
+
+    /// Called before a frame generation list that reads or transitions `textures` (title textures,
+    /// by host copy): the graphics queue waits for the newest compute flight that touches one of
+    /// them, and for no other (`LARP_FG_WAITS=1`). [`Host::run_own`] orders the list behind the
+    /// graphics queue's work alone, so the frame it copies could still be written by the other
+    /// queue. Everything that contributes to this frame was submitted before the title presents it.
+    /// Compute work submitted later does not wait for the list, as it is no flight: the title
+    /// writes a presented frame again only frames later. Runs without the submission lock: the
+    /// flights and the wait have locks of their own, and a submission can take long.
+    ///
+    /// From Darner by TrustNo1 (commit 9f0b999b, GPL-3.0-or-later).
+    pub(crate) fn wait_for_compute_on(&self, textures: impl IntoIterator<Item = usize>) {
+        use crate::queues::{COMPUTE, GRAPHICS};
+        if !own_waits() || self.live_flight_floor(COMPUTE, 0).is_none() {
+            return;
+        }
+        let mut touch = Touch::default();
+        for key in textures {
+            touch.textures.insert(key, TexUse { write: false, bracket: true });
+        }
+        // (None: everything submitted to the compute queue has completed.)
+        if let Some(behind) = self.flights(COMPUTE, 0, |flights, _| own_behind(&touch, flights)) {
+            self.order(GRAPHICS, behind, crate::queues::WHY_SHARED);
+        }
     }
 
     /// Runs `list`, a closed list of frame generation's
@@ -23424,6 +23483,51 @@ fn drain_flips(swap_chain: &IDXGISwapChain3, vblanks: u32) {
 fn serialize_graphics_queue<R>(lock: &Mutex<()>, f: impl FnOnce() -> R) -> R {
     let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
     f()
+}
+
+#[cfg(test)]
+#[test]
+fn frame_generations_list_waits_only_for_compute_work_on_its_own_textures() {
+    const SHOWN: usize = 0x1000;
+    const PLANE: usize = 0x2000;
+    const OTHER: usize = 0x3000;
+    let touch = |key: usize, write: bool, bracket: bool| {
+        let mut t = Touch::default();
+        t.textures.insert(key, TexUse { write, bracket });
+        t
+    };
+    let mut own = touch(SHOWN, false, true);
+    own.textures.insert(
+        PLANE,
+        TexUse {
+            write: false,
+            bracket: true,
+        },
+    );
+    let (writes_shown, reads_plane, writes_other) = (
+        touch(SHOWN, true, false),
+        touch(PLANE, false, false),
+        touch(OTHER, true, false),
+    );
+    assert_eq!(own_behind(&own, &[]), 0);
+    assert_eq!(own_behind(&own, &[(5, Some(&writes_shown))]), 5);
+    // Reads count too: the list transitions the plane to another layout.
+    assert_eq!(own_behind(&own, &[(5, Some(&reads_plane))]), 5);
+    // The newest that shares a resource, not simply the newest.
+    assert_eq!(
+        own_behind(
+            &own,
+            &[
+                (5, Some(&writes_shown)),
+                (6, Some(&reads_plane)),
+                (7, Some(&writes_other))
+            ]
+        ),
+        6
+    );
+    assert_eq!(own_behind(&own, &[(5, Some(&writes_other))]), 0);
+    // Unknown resources: wait for it.
+    assert_eq!(own_behind(&own, &[(5, None), (6, Some(&writes_other))]), 5);
 }
 
 #[cfg(test)]
