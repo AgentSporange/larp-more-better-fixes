@@ -249,3 +249,4 @@ Every switch in this section is off by default. [docs/fixes-and-options.md](fixe
 | `LARP_SCRIPT_GUARD` | `0`, `1` | `0` | Null-object guards for the mission script interpreter (build 1.0.2.1). |
 | `LARP_UPLOAD_THREAD` | `0`, `1` | `0` | Submits copy-queue work from a thread of its own. No effect together with `LARP_PRECISE_COPY_WAIT`. |
 | `LARP_DETAIL_POINTS` | `0`, `1` | `0` | Limits a per-vehicle list that overflows a stack buffer after a long pause (build 1.0.2.1). |
+| `LARP_MOST_FPS` | `30` .. `1000` | unset (off) | Highest frame rate the title starts frames at, including fades and menus. A lower limit in `F10` still applies. |

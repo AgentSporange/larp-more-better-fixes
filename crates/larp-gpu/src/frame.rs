@@ -177,6 +177,13 @@ static INPUT_HELD: AtomicBool = AtomicBool::new(false);
 const INPUT_HOLD_CAP: Duration = Duration::from_micros(33_333);
 const LOADING_SCREEN_CAP: Duration = Duration::from_micros(16_667);
 static LOADING_CAP_US: AtomicU64 = AtomicU64::new(0);
+/// `LARP_MOST_FPS=<30..1000>`: the highest rate at which the title starts frames, in microseconds
+/// per frame (0: no such limit). The loading screens LMB knows are held at 60 FPS above. A fade, a
+/// change of character or the return to the menu is none of them, and with F10's limit on Unlimited
+/// the title renders those as fast as it can: 300 to 750 FPS on one PC, with almost nothing on
+/// screen. A lower limit still applies.
+static MOST_US: AtomicU64 = AtomicU64::new(0);
+static MOST_INIT: std::sync::Once = std::sync::Once::new();
 
 /// Frame pacing mode (`LARP_FRAME_PACING`, #72):
 /// - `Cap` (default): preserve existing fixed-tick frame cap behavior.
@@ -521,6 +528,28 @@ fn loading_cap() -> Duration {
     Duration::from_micros(LOADING_CAP_US.load(Ordering::Relaxed))
 }
 
+fn parse_most_fps(raw: Option<&str>) -> Option<u32> {
+    raw?.trim()
+        .parse()
+        .ok()
+        .filter(|fps| (30..=1000).contains(fps))
+}
+
+fn ensure_ceiling_initialized() {
+    MOST_INIT.call_once(|| {
+        if let Some(fps) = parse_most_fps(std::env::var("LARP_MOST_FPS").ok().as_deref()) {
+            MOST_US.store(fps_to_interval_us(fps), Ordering::Release);
+            tracing::info!(
+                "frame interval: limited to {fps} FPS, also in fades and menus (LARP_MOST_FPS)"
+            );
+        }
+    });
+}
+
+fn ceiling() -> Duration {
+    Duration::from_micros(MOST_US.load(Ordering::Acquire))
+}
+
 fn set_loading_cap(loading: bool, configured_cap: impl FnOnce() -> Duration) {
     let us = if loading { configured_cap().as_micros() as u64 } else { 0 };
     if LOADING_CAP_US.load(Ordering::Relaxed) != us {
@@ -598,11 +627,12 @@ fn held_to_vblanks(interval: Duration) -> Duration {
 fn paced(title: Duration) -> Duration {
     with_override(interval_for_input_hold(title_with_focus(title), INPUT_HELD.load(Ordering::Acquire)))
         .max(loading_cap())
+        .max(ceiling())
 }
 
 #[inline]
 fn schedule_for(title: Duration) -> Duration {
-    held_to_vblanks(paced(title)).max(loading_cap())
+    held_to_vblanks(paced(title)).max(loading_cap()).max(ceiling())
 }
 
 fn fallback_title() -> Duration {
@@ -615,6 +645,7 @@ fn fallback_title() -> Duration {
 fn ensure_inputs_initialized() {
     ensure_startup_override_initialized();
     ensure_unfocused_cap_initialized();
+    ensure_ceiling_initialized();
 }
 
 fn last_handed_out() -> u64 {
@@ -974,7 +1005,10 @@ fn wait_for(kind: u32, timeout_ms: u32, flags: u32, begin: impl FnOnce(u64)) -> 
     }
     crate::framewaits::slept(next.wait.min(limit).as_micros() as u64);
     crate::host::heal_window_focus();
-    let calm = sleeps_without_spin(unfocused_throttled(), INPUT_HELD.load(Ordering::Acquire), loading_cap());
+    // A frame that only this limit holds back needs no microsecond precision, so its wait does not
+    // keep a core busy.
+    let calm = sleeps_without_spin(unfocused_throttled(), INPUT_HELD.load(Ordering::Acquire), loading_cap())
+        || next.interval == ceiling();
     let hr = if next.wait > limit {
         sleep_for(limit, calm);
         TIMEOUT
@@ -1191,6 +1225,29 @@ pub(crate) mod tests {
         assert_eq!(parse_loading_cap(Some(" 120 ")), Duration::from_micros(8_333));
         assert_eq!(parse_loading_cap(Some("1")), Duration::from_secs(1));
         assert_eq!(parse_loading_cap(Some("1000")), Duration::from_millis(1));
+    }
+
+    #[test]
+    fn the_ceiling_holds_an_unlimited_title_and_leaves_a_lower_limit_alone() {
+        assert_eq!([None, Some(""), Some("0"), Some("29"), Some(" 180 "), Some("1000"), Some("1001"), Some("off")].map(parse_most_fps), [None, None, None, None, Some(180), Some(1000), None, None]);
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        ensure_inputs_initialized();
+        let clock_of = |interval| Some(Clock::new(Instant::now() - Duration::from_secs(10), interval, 0, 1));
+        let old_clock = std::mem::replace(&mut *clock(), clock_of(Duration::from_micros(UNLIMITED_US)));
+        let old_most = MOST_US.swap(fps_to_interval_us(180), Ordering::Relaxed);
+        let old_hold = VBLANK_HOLD_NS.swap(0, Ordering::Relaxed);
+        let old_override = PACING_OVERRIDE_NS.swap(0, Ordering::Relaxed);
+        let unlimited = next_tick(ORIGIN).interval;
+        *clock() = clock_of(Duration::from_micros(33_333));
+        let thirty = next_tick(ORIGIN).interval;
+        MOST_US.store(0, Ordering::Relaxed);
+        *clock() = clock_of(Duration::from_micros(UNLIMITED_US));
+        let without = next_tick(ORIGIN).interval;
+        *clock() = old_clock;
+        MOST_US.store(old_most, Ordering::Relaxed);
+        VBLANK_HOLD_NS.store(old_hold, Ordering::Relaxed);
+        PACING_OVERRIDE_NS.store(old_override, Ordering::Relaxed);
+        assert_eq!([unlimited, thirty, without].map(|d| d.as_micros()), [5_556, 33_333, 1_000]);
     }
 
     #[test]
