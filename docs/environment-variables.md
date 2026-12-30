@@ -256,3 +256,4 @@ Every switch in this section is off by default. [docs/fixes-and-options.md](fixe
 | `LARP_GEOMETRY_HEAPS` | `0`, `1` | `0` | Dedicated geometry heaps on every card below 10 GiB. Not recommended yet: see `docs/fixes-and-options.md`. |
 | `LARP_CARD_RESERVE` | `0`, `1` | `0` | Reserves as much video memory as Windows offers. Not recommended yet. |
 | `LARP_POOL_PAIRS` | `0`, `1` | `0` | Conflicting textures are only kept apart from each other and alias with all others. Not recommended yet. |
+| `LARP_WRITTEN_VIEWS` | `0`, `1` | `0` | Typed UAVs end at their last element where more title data follows. Fixes black interiors with the Series S profile. |

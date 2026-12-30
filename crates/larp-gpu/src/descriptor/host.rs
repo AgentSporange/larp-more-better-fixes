@@ -5040,6 +5040,35 @@ fn with_slack(count: u32, element: u64) -> u32 {
     count.saturating_add(u32::try_from(VIEW_SLACK / element).unwrap_or(0))
 }
 
+/// Whether a typed UAV ends with its last element where more title data follows
+/// (`LARP_WRITTEN_VIEWS=1`; by default LMB extends every view by [`VIEW_SLACK`] bytes).
+fn written_views_end() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_WRITTEN_VIEWS").is_ok_and(|v| v.trim() == "1"))
+}
+
+/// [`with_slack`] for a UAV, `left` bytes from its address to the end of the title's buffer. Where
+/// more title data follows the view, it ends as on the console: `a7eeed0646be1ab7`
+/// (`CS_ResetTilesMask`) clears more words than its buffers have and relies on the views to drop
+/// the rest. With the slack, that clear overran the data behind them, which in the Series S profile
+/// are the settings of the light probes: interiors were pitch black with glaring lights. (Darner
+/// #1196 by NotGomenesai, Tequila #57 by ssobii2, in the form of Octumbra; all GPL-3.0-or-later.)
+fn written_with_slack(first: u64, count: u32, element: u64, left: u64, ends: bool) -> u32 {
+    if ends
+        && first
+            .saturating_add(u64::from(count))
+            .saturating_mul(element)
+            < left
+    {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| {
+            tracing::info!("buffer views: a typed UAV ends with its last element (LARP_WRITTEN_VIEWS, said once)");
+        });
+        return count;
+    }
+    with_slack(count, element)
+}
+
 fn elements_inside(first: u64, count: u32, element: u64, width: u64) -> u32 {
     let room = (width / element.max(1)).saturating_sub(first);
     match u32::try_from(room) {
@@ -5852,7 +5881,11 @@ fn buffer_uav_over(
     let width = shadow.host_shape().0;
     let unit = if window.is_some() { 4 } else { element };
     if window.is_none() {
-        buffer.NumElements = with_slack(buffer.NumElements, unit);
+        // (`FirstElement` already includes the buffer's elements before this view's address.)
+        let (start, bytes) = shadow.span();
+        let left = start.saturating_add(bytes).saturating_sub(address);
+        let first = buffer.FirstElement - offset / element;
+        buffer.NumElements = written_with_slack(first, buffer.NumElements, unit, left, written_views_end());
     }
     buffer.NumElements = elements_inside(buffer.FirstElement, buffer.NumElements, unit, width);
     let (first, count, stride) = (buffer.FirstElement, buffer.NumElements, buffer.StructureByteStride);
@@ -7571,6 +7604,17 @@ fn descriptor_stripes_mode() -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_typed_uav_ends_with_its_last_element_where_more_title_data_follows() {
+        // 16 elements of 4 bytes, with 1024 bytes of the title's buffer from the view's address on.
+        assert_eq!(written_with_slack(0, 16, 4, 1024, true), 16);
+        // The view reaches the end of the buffer: nothing of the title's lies behind it.
+        assert_eq!(written_with_slack(0, 16, 4, 64, true), with_slack(16, 4));
+        assert_eq!(written_with_slack(240, 16, 4, 1024, true), with_slack(16, 4));
+        // Without the switch every view gets the slack.
+        assert_eq!(written_with_slack(0, 16, 4, 1024, false), with_slack(16, 4));
+    }
 
     fn cpu(ptr: usize) -> D3D12_CPU_DESCRIPTOR_HANDLE {
         D3D12_CPU_DESCRIPTOR_HANDLE { ptr }
