@@ -13,6 +13,7 @@ mod audio_cmd_ring;
 mod buffer_deadline;
 mod bench_route;
 mod constant_slab;
+mod start_pool;
 mod constant_uploads;
 #[path = "native/copyback.rs"]
 mod copyback;

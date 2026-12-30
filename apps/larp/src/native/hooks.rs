@@ -5513,6 +5513,7 @@ pub(crate) extern "system" fn frameheap_alloc_hook(
     }
 
     frameheap_take(state_slot, size as u32, is_reverse_alloc, delta, lcm, heap, heap_base)
+        .or_else(|| crate::start_pool::again(heap, state_slot, || frameheap_alloc_hook(size, is_reverse, class_idx, caller_align, heap_idx)))
         .unwrap_or_else(|| frameheap_fallback(size, is_reverse, class_idx, caller_align, heap_idx))
 }
 

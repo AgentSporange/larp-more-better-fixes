@@ -244,3 +244,4 @@ Every switch in this section is off by default. [docs/fixes-and-options.md](fixe
 | `LARP_FG_WAITS` | `0`, `1` | `0` | Frame generation waits for compute work that still writes the frame it reads. |
 | `LARP_FG_CAR` | `0`, `1` | `0` | FSR frame generation: corrected depth and motion vectors for moving vehicles and their shadows. Takes 27 MB of video memory at 1712x960. |
 | `LARP_VISIBLE_LIST` | `0`, `1` | `0` | Bounds checks for the title's lists of visible instances (build 1.0.2.1). |
+| `LARP_START_POOL` | `0`, `1` | `0` | Waits for a per-frame pool that is used before it is initialised, instead of stopping at start-up (build 1.0.2.1). |
