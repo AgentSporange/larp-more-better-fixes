@@ -21,6 +21,28 @@ The BUILD.txt file is a text file that is included in Windows archived files tha
 | `v0.8.0` | `4f79012` / launcher `f2d40e6` | `crates/`, `apps/`, `launcher/` | Fat-LTO + PGO portable `x86-64-v3` and Zen 5 builds, 2 MB Large Pages (`MIMALLOC_ALLOW_LARGE_OS_PAGES=1` + Win32 LSA helper + UAC split-token detection), VBS/HVCI & Power Saver preflight warnings, NVIDIA Streamline FG (`skodar`), Beer RR raw reflections & varied weather (`Beer`), Vodka shader optimizations & `#4044`/`#4224`/`#4312` fixes (`Vodka`), DualSense USB/Bluetooth PS5 haptics (`dualsense-ps5-compatibility`, `DualSense PS5 Parity`, `SAxense`), NVIDIA foliage flicker (`alfredhermesthethird`), far-lamp `TextureCubeArray` (`#248`/`#129`), Vignette-OFF bilateral-grid fix, DLSS SR idle-release hitch fix, live DLSS mode switch (`#305`, `EmanuelErnesto`), 5K/ultrawide lighting tiles (`#284`, `plt-ops`), PS5 Pro preset (`Feroz`), water disturber order (`#217`, `@Phantom`), Intel XeSS 3.0.2 bundling, and unified `lmb.toml` settings/presets |
 | `v0.8.1` | `ec5b73a` / launcher `dae869d` | `crates/`, `apps/`, `launcher/` | Beer RR ray capture after culling and restored water/glass guide layers (`Beer`), Beer RR on in the PS5 Pro and High End PC presets, `D16_S8` depth-bias scaling for headlight shadow ripples (`Beer`), `#4020` mip-streaming repair and complete-texture guard (`Vodka`), 12 GiB+ mip-pressure recovery, MVFG backend, RTX 40-series `3x`-`6x` MFG and RTX 20/30-series external MFG proxy rule, FG Camera Mode with non-16:9 Synced (GPU) fix, `Streamline (Skodar)` label (`skodar`), Sony-only DualSense haptics with Xbox rumble restored, personal `card_budget`, v0.6.3 frosted-glass HUD and 27 advanced F10 rows (RenoDX HDR sliders), and launcher self-contained Large Pages setup, bounded cache carry, DLC reconciliation, strict NVIDIA profile probe, one-click pagefile fix and PS5 Pro preset parity |
 
+## Fixes and options
+
+The changes described in [docs/fixes-and-options.md](docs/fixes-and-options.md) are ported from, or based on, the following work. All of it is available under the GNU General Public License, version 3. Each source file names the commits it is based on.
+
+| Project | Authors | Used for |
+|---|---|---|
+| [clancy-larp](https://github.com/ka1qux/clancy-larp) | ka1qux and contributors | Crash guards, flickering objects, queue back-off, vehicle detail lists, light list edges, residency priorities, measurements of the zeroing copies |
+| [Darner](https://git.gtahub.st/TrustNo1/Darner) | TrustNo1, trustno1-coder, grosterr, NotGomenesai | Both frame generation fixes, visible instances, start-up pools, typed UAVs, parts of the script guard and the residency priorities |
+| [Tequila](https://github.com/recompdev/tequila) | recompdev, ssobii2 | Node locks, script guard, tile numbering, pairwise aliasing, fence waits, typed UAVs, idea of the upload thread |
+| VODKA | skuza, sanleesam, rison1337 | Visible instances, start-up pools, parts of the script guard, road normals |
+| [Vodka Continued](https://git.gtahub.st/ClemEsBot1/vodka-continued) | ClemEsBot1 | Road normals |
+| [Mandy](https://git.getmandy.ch/Mandy/Mandy) | MandyFR, OreoFR | Crash guards and flickering objects, through clancy-larp |
+| [Octumbra](https://github.com/danyalziakhan/octumbra) | danyalziakhan | Particle clamp, form of the typed UAV fix and of several shader fixes |
+| [Suspect](https://github.com/DKSus17/Suspect) | DKSuspect | Particle counts, skin layers |
+| Whiskey, NEAT | frizzynero, clemthohere | Dark squares in sunlight |
+| [Leila](https://github.com/tshadofr/Leila), [port-gellhorn](https://github.com/luannzin/port-gellhorn) | tshadofr, luannzin | Approach for frame generation on a compute queue |
+| [larp-more-better-6gb](https://github.com/IffyChan/larp-more-better-6gb) | IfChan | Residency priorities |
+| [lmb-sun-shadow-fix](https://github.com/Peacerabbit/lmb-sun-shadow-fix) | Peacerabbit | Addresses of the shadow settings |
+| VIctory Bogdy, coroq, the forks LinkoArts, Amelo32 and brunofgmag | their authors | Smaller parts, named in the source files |
+| Contributions to larp-more-better | davemathews12 (873), Misteriouce (1184), kalashnikxvxiii (1250), relaymlg (854), manupa14 (571, 578), MaximiliumM (830), binu3b3 (1142), Peacerabbit (736), Everest3111 (issue 1077), and the authors of pull requests 614, 740 and 752 | Small pool, heap-ahead order, order ring, heap reuse, distant trees, object velocities, skin layers, fire shader, shadow settings, movie sound, tile numbering, video memory reservation, geometry heaps |
+| [Tektur](https://github.com/hyvyys/Tektur) | The Tektur Project Authors | Font of the speedometer (SIL Open Font License 1.1) |
+
 ## Reproducing a release from source
 
 Building from source is possible but it does require some specific things:

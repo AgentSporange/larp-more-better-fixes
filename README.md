@@ -1,5 +1,7 @@
 # Larp More Better v0.9.1 — Hotfix
 
+> **Unofficial branch of LMB v0.9.1 with optional fixes and settings.** It is not maintained or reviewed by the LMB project. [docs/fixes-and-options.md](docs/fixes-and-options.md) describes what it contains, what was tested, and how to build and use it.
+
 General-purpose Windows x64 compatibility and translation runtime for Xbox Series (GDK) titles.
 
 [Download for Windows x64](https://github.com/larp-more-better/larp-more-better/releases/download/v0.9.1/LarpMoreBetter-0.9.1.zip) | [Release notes](https://git.gtahub.st/larp-more-better/larp-more-better/releases/tag/v0.9.1) | [GitHub mirror](https://github.com/larp-more-better/larp-more-better/releases/tag/v0.9.1) | [GPL-3.0 corresponding source](https://git.gtahub.st/larp-more-better/larp-more-better/archive/v0.9.1.zip) | [Credits and build lineage](CREDITS.md)
