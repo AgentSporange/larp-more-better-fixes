@@ -255,3 +255,4 @@ Every switch in this section is off by default. [docs/fixes-and-options.md](fixe
 | `LARP_POOL_TILES` | `0`, `1` | `0` | Numbers the tiles of aliased textures by address, so that a hole or a repeated page does not shift the tiles behind it. |
 | `LARP_GEOMETRY_HEAPS` | `0`, `1` | `0` | Dedicated geometry heaps on every card below 10 GiB. Not recommended yet: see `docs/fixes-and-options.md`. |
 | `LARP_CARD_RESERVE` | `0`, `1` | `0` | Reserves as much video memory as Windows offers. Not recommended yet. |
+| `LARP_POOL_PAIRS` | `0`, `1` | `0` | Conflicting textures are only kept apart from each other and alias with all others. Not recommended yet. |

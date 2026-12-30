@@ -1528,12 +1528,23 @@ fn keep_apart(
 ) -> usize {
     let n = descs.len();
     let mut apart = vec![false; n];
+    let pairs = only_pairs_apart();
+    let mut parted = 0;
     for i in 0..n {
         for j in (i + 1)..n {
             if shares[i][j] && cross_format_hdr(&descs[i], &descs[j]) && partial(i, j) {
-                apart[if sizes[i] <= sizes[j] { i } else { j }] = true;
+                if pairs {
+                    shares[i][j] = false;
+                    shares[j][i] = false;
+                    parted += 1;
+                } else {
+                    apart[if sizes[i] <= sizes[j] { i } else { j }] = true;
+                }
             }
         }
+    }
+    if pairs {
+        return parted;
     }
     for i in (0..n).filter(|&i| apart[i]) {
         for j in 0..n {
@@ -1542,6 +1553,24 @@ fn keep_apart(
         }
     }
     apart.iter().filter(|&&a| a).count()
+}
+
+/// Whether two members that must not partly overlap are only kept apart from each other
+/// (`LARP_POOL_PAIRS=1`; by default LMB takes the smaller one out of aliasing altogether).
+///
+/// The layout puts two members on one tile, or lets them overlap in a heap, only if every pair
+/// among them may alias. Keeping the two apart is therefore enough, and each can still alias with
+/// all others, which needs less memory for the same guarantee. (recompdev/tequila
+/// `incompatible_tiled_pair`, GPL-3.0-or-later.)
+fn only_pairs_apart() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("LARP_POOL_PAIRS").is_ok_and(|v| v.trim() == "1");
+        if on {
+            tracing::info!("alias pool: conflicting textures are only kept apart from each other (LARP_POOL_PAIRS)");
+        }
+        on
+    })
 }
 
 fn cross_format_hdr(a: &D3D12_RESOURCE_DESC, b: &D3D12_RESOURCE_DESC) -> bool {
