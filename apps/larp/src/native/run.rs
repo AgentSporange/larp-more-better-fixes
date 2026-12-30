@@ -536,6 +536,7 @@ pub fn run(
     crate::loading_guard::install(image.base());
     crate::dead_ends::install(&rva_hash_hex, image.base());
     observe_frames(trace_jobs);
+    crate::node_locks::install(&rva_hash_hex, image.base());
     larp_hle::modules::lifecycle::log_at_exit(larp_hle::hal_bridge::log_exit_summary);
     larp_hle::modules::lifecycle::log_at_exit(crate::subrender::log_a2_first_exit_summary);
     larp_hle::modules::lifecycle::log_at_exit(crate::subrender::log_fast_pop_exit_summary);
