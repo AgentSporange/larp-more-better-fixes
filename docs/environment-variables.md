@@ -269,3 +269,4 @@ Every switch in this section is off by default. [docs/fixes-and-options.md](fixe
 | `LARP_POOL_ALL` | `0`, `1` | `0` | Aliases the inputs of DLSS Ray Reconstruction while it is off. Switching it on then needs a restart. Not recommended yet. |
 | `LARP_SCOPE_WAIT` | `0`, `1` | `0` | A CPU fence wait of the title ends at its own signal. Aimed at rifle scopes and binoculars. Not tried in the title yet. |
 | `LARP_FG_BESIDE` | `0`, `1` | `0` | FSR frame generation on a compute queue of its own. Needs LMB's present queue. Not tried in the title yet. |
+| `LARP_CARD_TABLE` | `0`, `1` | `0` | With `LARP_CARD_TIMES=1`: logs every row of the GPU time table instead of the heaviest forty. Not tried in the title yet. |

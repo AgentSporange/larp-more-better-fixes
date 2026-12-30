@@ -894,6 +894,25 @@ fn between(queue: usize, late: u64) -> Gaps {
     gaps
 }
 
+/// Rows per log line of the full table.
+const ROWS: usize = 120;
+
+/// `LARP_CARD_TABLE=1`, with `LARP_CARD_TIMES`: [`report`] logs every row of its table instead of
+/// only the heaviest. Of a frame of 55 ms, the heaviest forty rows covered 17; the rest is spread
+/// over more than a thousand.
+fn whole_table() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        matches!(
+            std::env::var("LARP_CARD_TABLE")
+                .ok()
+                .as_deref()
+                .map(str::trim),
+            Some("1" | "on")
+        )
+    })
+}
+
 /// With `LARP_CARD_TIMES`, behind the frame line: the card's time since
 /// the last report by what ran, over the frames presented since. Per queue the sum of all
 /// stretches a frame and the marks full lists did not take; then the
@@ -983,8 +1002,10 @@ pub(crate) fn report() {
         }
     }
     all.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let heaviest: Vec<String> =
-        all.iter().take(40).map(|(ms, n, longest, name)| format!("{name} {ms:.3} ({n:.1}, {longest:.3})")).collect();
+    let row = |(ms, n, longest, name): &(f64, f64, f64, String)| {
+        format!("{name} {ms:.3} ({n:.1}, {longest:.3})")
+    };
+    let heaviest: Vec<String> = all.iter().take(40).map(row).collect();
     let mut last_stage: Vec<(String, f64)> = last_stage.into_iter().collect();
     last_stage.sort_by(|a, b| b.1.total_cmp(&a.1));
     let draws: Vec<String> = last_stage.iter().take(30).map(|(name, ms)| format!("{name} {ms:.3}")).collect();
@@ -1002,6 +1023,29 @@ pub(crate) fn report() {
         last_stage.len(),
         draws.join("; ")
     );
+    if whole_table() {
+        // (Split into lines of a readable length; the rows as above.)
+        let rest: Vec<String> = all.iter().skip(40).map(row).collect();
+        for (i, rows) in rest.chunks(ROWS).enumerate() {
+            tracing::info!(
+                "the card's time by what ran, the rest of it (LARP_CARD_TABLE), per frame over {frames:.0} frames, from row {}: {}",
+                41 + i * ROWS,
+                rows.join("; ")
+            );
+        }
+        let rest: Vec<String> = last_stage
+            .iter()
+            .skip(30)
+            .map(|(name, ms)| format!("{name} {ms:.3}"))
+            .collect();
+        for (i, rows) in rest.chunks(ROWS).enumerate() {
+            tracing::info!(
+                "the draws by their last stage's program, the rest of them (LARP_CARD_TABLE), per frame over {frames:.0} frames, from row {}: {}",
+                31 + i * ROWS,
+                rows.join("; ")
+            );
+        }
+    }
     crate::framewaits::report(frames);
     crate::tablefill::report(frames);
     crate::descriptor::stage::ways::report(frames);
