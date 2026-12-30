@@ -73,6 +73,7 @@ mod tupdate_trace;
 #[path = "native/vehfree.rs"]
 mod vehfree;
 mod vehlock;
+mod visible_list;
 #[path = "native/weather.rs"]
 mod weather;
 #[path = "native/worker_poll.rs"]

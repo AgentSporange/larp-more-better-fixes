@@ -524,6 +524,7 @@ pub fn run(
     crate::worker_poll::start(image.base());
     crate::queue_yield::install(&rva_hash_hex, image.base());
     crate::audio_cmd_ring::start(image.base());
+    crate::visible_list::install(&rva_hash_hex, image.base());
     crate::rain::install(&rva_hash_hex, image.base(), image.info().size_of_image as usize, true);
     crate::shadow_tuning::install(&rva_hash_hex, image.base());
     crate::pc_binds::install(&rva_hash_hex, image.base());
