@@ -16,7 +16,9 @@ use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+use windows_sys::Win32::System::Threading::{
+    GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
+};
 
 mod bink2;
 
@@ -101,6 +103,9 @@ const NEUTRAL_CHROMA: u8 = 128;
 const OPAQUE: u8 = 255;
 const MAX_SKIPS: u32 = 3;
 const LATE_PERIODS: u32 = 4;
+/// The most frames a movie skips at once ([`films_keep_time`]): the title waits while they are
+/// decoded.
+const MAX_PASSED: u32 = 3;
 const TITLE_SOUND_MARK: usize = 0x638;
 const SOUND_STATE_BYTES: usize = 0x400;
 const SOUND_READY: usize = 0x170;
@@ -482,6 +487,31 @@ impl Speaker {
     }
 }
 
+/// Whether movies with sound stay in real time and keep their sound complete (`LARP_FILM_SOUND=1`;
+/// by default one frame of the movie is decoded each time the title asks).
+///
+/// A movie's sound is interleaved with its frames, and the title asks for at most one of them per
+/// rendered frame. The movies on its television sets have 30 a second. Where the title renders
+/// fewer, their sound was decoded more slowly than it plays and dropped out again and again: at 22
+/// FPS a quarter of it was missing. And a stall of more than [`LATE_PERIODS`] permanently used up
+/// the lead of the sound that is there for stalls.
+///
+/// With the switch, a movie that has fallen behind skips the frames that are late: they are decoded
+/// with their sound and not shown. A stall is made up for as far as the lead of the sound covers
+/// it; the rest is skipped in picture and sound alike, so that both stay in sync
+/// ([`Sound::lacks`]).
+///
+/// (After Everest3111's analysis and patch in larp-more-better issue 1077, GPL-3.0-or-later.)
+fn films_keep_time() -> bool {
+    #[cfg(test)]
+    if tests::KEEP_TIME.with(std::cell::Cell::get) {
+        return true;
+    }
+    static ON: LazyLock<bool> =
+        LazyLock::new(|| std::env::var_os("LARP_FILM_SOUND").is_some_and(|switch| switch == "1"));
+    *ON
+}
+
 struct Queue {
     samples: Box<[i16]>,
     start: usize,
@@ -518,6 +548,11 @@ impl Queue {
     fn clear(&mut self) {
         (self.start, self.len) = (0, 0);
     }
+
+    fn drop_oldest(&mut self, samples: usize) {
+        self.start = (self.start + samples) % self.samples.len();
+        self.len -= samples;
+    }
 }
 
 struct Line {
@@ -532,14 +567,41 @@ struct Sound {
     paused: AtomicBool,
     next: AtomicU32,
     seeks: AtomicU32,
+    /// Samples per second.
+    second: usize,
+    /// For a movie in real time ([`films_keep_time`]): the samples in its first packet, which is
+    /// how far its sound is ahead of its picture from then on. 0: not known, or not such a movie.
+    lead: AtomicUsize,
+    /// How often the queue was found empty since the movie's first sound, and how many of those
+    /// were before the last sound arrived.
+    dry: AtomicU32,
+    out: AtomicU32,
 }
 
 impl Sound {
+    /// How much of its lead the sound has lost: a stall of that length is made up for by skipped
+    /// frames. `None` while the mixer feeds the title: it is in the title's code then, and no
+    /// thread of the title waits for that here.
+    fn lacks(&self) -> Option<Duration> {
+        let samples = self.lead.load(Relaxed).saturating_sub(self.line.try_lock().ok()?.queue.len);
+        Some(Duration::from_micros(samples as u64 * 1_000_000 / self.second as u64))
+    }
+
     fn queue(&self, pcm: &[i16], seeks: u32, frame: u32) {
         let mut line = lock(&self.line);
         if self.seeks.load(Relaxed) == seeks {
             line.queue.push(pcm);
             self.next.store(frame + 1, Relaxed);
+            if !pcm.is_empty() {
+                self.out.store(self.dry.load(Relaxed), Relaxed);
+            }
+            let lead = self.lead.load(Relaxed);
+            if lead != 0 && line.queue.len > lead + self.second / 4 {
+                // The title took no sound for a while. What it hears next belongs to the picture on
+                // screen.
+                let more = line.queue.len - lead;
+                line.queue.drop_oldest(more);
+            }
         }
     }
 
@@ -585,6 +647,9 @@ impl Sound {
         let Line { queue, speaker } = &mut *line;
         let Some(speaker) = speaker.as_mut().filter(|_| !self.paused.load(Relaxed)) else { return };
         let (block, volume) = (speaker.block(), self.volume.load(Relaxed));
+        if queue.len < self.channels && self.lead.load(Relaxed) != 0 {
+            self.dry.fetch_add(1, Relaxed);
+        }
         for _ in 0..MAX_FEEDS {
             if queue.len < self.channels || unsafe { (speaker.ready)(block) } == 0 {
                 return;
@@ -610,6 +675,10 @@ struct Voice {
     pcm: Vec<i16>,
     seeks: u32,
     silenced: bool,
+    /// Whether the movie stays in real time ([`films_keep_time`]).
+    steady: bool,
+    /// Samples decoded next that lie before the target of a seek.
+    before: usize,
 }
 
 impl Voice {
@@ -639,9 +708,27 @@ impl Voice {
             paused: AtomicBool::new(false),
             next: AtomicU32::new(1),
             seeks: AtomicU32::new(0),
+            second,
+            lead: AtomicUsize::new(0),
+            dry: AtomicU32::new(0),
+            out: AtomicU32::new(0),
         };
         let pcm = Vec::with_capacity(queued + decoder.block_samples() * channels * 2);
-        Some(Self { sound: Arc::new(sound), track, decoder, pcm, seeks: 0, silenced: false })
+        let steady = films_keep_time();
+        Some(Self { sound: Arc::new(sound), track, decoder, pcm, seeks: 0, silenced: false, steady, before: 0 })
+    }
+
+    /// Restarts the sound with frame `first`, for a seek to `before` samples into what is decoded.
+    fn start_over(&mut self, first: u32, lead: usize, before: usize, seeks: u32) {
+        self.decoder.reset();
+        let mut line = lock(&self.sound.line);
+        if self.sound.seeks.load(Relaxed) == seeks {
+            line.queue.clear();
+            self.sound.lead.store(lead, Relaxed);
+            self.sound.next.store(first, Relaxed);
+        }
+        drop(line);
+        (self.seeks, self.before) = (seeks, before);
     }
 
     fn hear(&mut self, frame: u32, frames: u32, payload: &[u8], shown: bool, seeks: u32) {
@@ -665,7 +752,13 @@ impl Voice {
         let decoded = catch_unwind(AssertUnwindSafe(|| decoder.decode_bounded(payload, pcm)));
         let why = match decoded {
             Ok(Ok(())) => {
-                self.sound.queue(&self.pcm, seeks, frame);
+                if self.steady && frame == 1 {
+                    self.sound.lead.store(self.pcm.len(), Relaxed);
+                }
+                let before = std::mem::take(&mut self.before);
+                let from = before.min(self.pcm.len());
+                self.before = before - from;
+                self.sound.queue(&self.pcm[from..], seeks, frame);
                 return;
             }
             Ok(Err(why)) => why,
@@ -684,6 +777,11 @@ struct Mixer {
 
 impl Mixer {
     fn run(stops: u32) {
+        if films_keep_time() {
+            // It has a few microseconds of work every [`MIX_PERIOD`], and the title's threads can
+            // occupy every core.
+            unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
+        }
         loop {
             let mut playing = [const { None }; MAX_SOUNDS];
             {
@@ -777,6 +875,79 @@ impl Video {
         Some(at..self.packet.len())
     }
 
+    /// The number of samples that the movie's first sound packet announces.
+    fn first_sound(&mut self, track: usize) -> Option<usize> {
+        let span = self.container.spans[0];
+        let packet = Arc::make_mut(&mut self.packet);
+        packet.resize(span.len as usize, 0);
+        if !self.source.read(span.start, packet) {
+            return None;
+        }
+        let mut at = 0usize;
+        for _ in 0..track {
+            at = at.checked_add(4 + le32(&self.packet, at)? as usize)?;
+        }
+        (le32(&self.packet, at)? >= 4).then_some(())?;
+        Some(le32(&self.packet, at + 4)? as usize / 2)
+    }
+
+    /// For a movie in real time ([`films_keep_time`]), before frame `frame` is read after a seek:
+    /// the sound of that frame and of the following ones came with the packets before it, as each
+    /// is ahead of its picture by as much as the first one.
+    fn tune_in(&mut self, frame: u32, seeks: u32) {
+        let Some(voice) = self
+            .voice
+            .as_ref()
+            .filter(|v| v.steady && !v.silenced && v.seeks != seeks)
+        else {
+            return;
+        };
+        let (track, channels, second) = (voice.track, voice.sound.channels, voice.sound.second);
+        // Samples in that many frames.
+        let (rate, rate_div) = (
+            u64::from(self.container.rate),
+            u64::from(self.container.rate_div),
+        );
+        let samples = |frames: u32| {
+            (u64::from(frames) * (second / channels) as u64 * rate_div / rate) as usize * channels
+        };
+        let Some(lead) = self.first_sound(track).filter(|&lead| lead > samples(1)) else {
+            return;
+        };
+        // (The share of its own frame is not a lead.)
+        let ahead = ((lead + samples(1) / 2) / samples(1).max(1)).saturating_sub(1) as u32;
+        let first = frame.saturating_sub(ahead).max(1);
+        let before = if first == 1 { samples(frame - 1) } else { 0 };
+        if let Some(voice) = self.voice.as_mut() {
+            voice.start_over(first, lead / channels * channels, before, seeks);
+        }
+        for earlier in first..frame {
+            if self.read(earlier, false, seeks).is_none() {
+                break;
+            }
+        }
+    }
+
+    /// For a movie in real time: decodes the sound of the frames skipped before the key frame
+    /// `first`, which makes only their pictures unnecessary.
+    fn hear_passed(&mut self, first: u32, seeks: u32) {
+        let Some(voice) = self
+            .voice
+            .as_ref()
+            .filter(|v| v.steady && !v.silenced && v.seeks == seeks)
+        else {
+            return;
+        };
+        let next = voice.sound.next.load(Relaxed);
+        if next < first && first - next <= MAX_PASSED {
+            for passed in next..first {
+                if self.read(passed, false, seeks).is_none() {
+                    break;
+                }
+            }
+        }
+    }
+
     fn decode(&mut self, frame: u32, picture: Range<usize>, show: bool, threads: usize) -> bool {
         let container = &self.container;
         let key = container.key(frame);
@@ -825,6 +996,8 @@ impl Video {
         }
         let key = self.container.key_before(frame);
         let first = if (key..frame).contains(&self.decoded) { self.decoded + 1 } else { key };
+        self.tune_in(frame, seeks);
+        self.hear_passed(first, seeks);
         for earlier in first..frame {
             let Some(picture) = self.read(earlier, false, seeks) else {
                 self.degrade(earlier, "a frame could not be read");
@@ -855,9 +1028,17 @@ struct Clock {
     since: Option<Instant>,
     advances: u32,
     skips: u32,
+    /// Whether the title was told that a frame is due and has not taken it yet.
+    came_due: bool,
 }
 
 impl Clock {
+    /// The number of late frames besides the one that is due, up to [`MAX_PASSED`].
+    fn late_frames(&self) -> u32 {
+        let late = self.elapsed().saturating_sub(self.due());
+        (late.as_nanos() / self.period.as_nanos().max(1)).min(MAX_PASSED.into()) as u32
+    }
+
     fn elapsed(&self) -> Duration {
         self.played + self.since.map_or(Duration::ZERO, |since| since.elapsed())
     }
@@ -888,9 +1069,27 @@ struct Player {
     idle: Condvar,
     show_micros: AtomicU32,
     sound: Option<Arc<Sound>>,
+    /// Whether this is a movie with sound in real time ([`films_keep_time`]), audible or not:
+    /// several television sets can show the same one.
+    steady: bool,
+    passed: AtomicU32,
 }
 
 impl Player {
+    /// The number of frames to skip now that the one after `frame` is due: those that are late, but
+    /// no more than can be decoded in the time of two, as the title waits for them, and never the
+    /// last one.
+    fn pass_over(&self, frame: u32, clock: &mut Clock) -> u32 {
+        if !std::mem::take(&mut clock.came_due) || !self.steady {
+            return 0;
+        }
+        let cost = u128::from(self.show_micros.load(Relaxed).max(1)) * 1000;
+        let afford = ((clock.period * 2).as_nanos() / cost).clamp(1, MAX_PASSED.into()) as u32;
+        let passed = clock.late_frames().min(afford).min(self.frames().saturating_sub(frame + 1));
+        self.passed.fetch_add(passed, Relaxed);
+        passed
+    }
+
     fn frames(&self) -> u32 {
         self.header.frames.load(Relaxed)
     }
@@ -1090,6 +1289,11 @@ unsafe extern "system" fn BinkSetSoundSystem(system: Option<SoundSystem>, contex
         LazyLock::new(|| sound_wanted(std::env::var_os("LARP_BINK_SOUND").as_deref()));
     let open = system.filter(|_| *WANTED).and_then(|system| unsafe { system(context) });
     tracing::info!(sound = open.is_some(), wanted = *WANTED, "native Bink sound system");
+    if films_keep_time() {
+        tracing::info!(
+            "native Bink: movies with sound stay in real time at any frame rate (LARP_FILM_SOUND)"
+        );
+    }
     *lock(&SOUND_SYSTEM) = open;
     1
 }
@@ -1173,7 +1377,14 @@ unsafe extern "system" fn BinkOpenWithOptions(
     header.open_flags.store(flags, Relaxed);
     header.num_tracks.store(sound_tracks, Relaxed);
     let period = Duration::from_secs(u64::from(container.rate_div)) / container.rate;
-    let clock = Clock { period, played: Duration::ZERO, since: None, advances: 0, skips: 0 };
+    let clock = Clock {
+        period,
+        played: Duration::ZERO,
+        since: None,
+        advances: 0,
+        skips: 0,
+        came_due: false,
+    };
     let capacity = container.spans.iter().map(|span| span.len as usize).max().unwrap_or(0);
     let container = Arc::new(container);
     let movie = (&raw const *header) as usize;
@@ -1200,6 +1411,8 @@ unsafe extern "system" fn BinkOpenWithOptions(
         idle: Condvar::new(),
         show_micros: AtomicU32::new(0),
         sound,
+        steady: films_keep_time() && sound_tracks != 0,
+        passed: AtomicU32::new(0),
     };
     if let Some(sound) = &player.sound {
         Mixer::add(sound);
@@ -1212,6 +1425,15 @@ unsafe extern "system" fn BinkClose(movie: *mut c_void) {
     let Some(player) = lock(&PLAYERS).remove(&(movie as usize)) else { return };
     if let Some(sound) = &player.sound {
         Mixer::remove(sound);
+        if player.steady {
+            tracing::info!(
+                frame = player.frame(),
+                frames = player.frames(),
+                passed_over = player.passed.load(Relaxed),
+                sound_out_ms = sound.out.load(Relaxed) * MIX_PERIOD.as_millis() as u32,
+                "native Bink: a movie with sound was closed"
+            );
+        }
     }
     player.close();
 }
@@ -1318,9 +1540,17 @@ unsafe extern "system" fn BinkDoFrameAsyncWait(movie: *mut c_void, microseconds:
 unsafe extern "system" fn BinkNextFrame(movie: *mut c_void) {
     let Some(player) = player(movie) else { return };
     let frame = player.frame();
-    player.header.frame_num.store(if frame >= player.frames() { 1 } else { frame + 1 }, Relaxed);
     let mut clock = lock(&player.clock);
-    clock.advances = clock.advances.saturating_add(1);
+    let passed = player.pass_over(frame, &mut clock);
+    player.header.frame_num.store(
+        if frame >= player.frames() {
+            1
+        } else {
+            frame + 1 + passed
+        },
+        Relaxed,
+    );
+    clock.advances = clock.advances.saturating_add(1 + passed);
 }
 
 unsafe extern "system" fn BinkGoto(movie: *mut c_void, frame: u32, _flags: i32) {
@@ -1331,7 +1561,7 @@ unsafe extern "system" fn BinkGoto(movie: *mut c_void, frame: u32, _flags: i32) 
         sound.seek(frame, player.frames());
     }
     let mut clock = lock(&player.clock);
-    (clock.advances, clock.skips) = (0, 0);
+    (clock.advances, clock.skips, clock.came_due) = (0, 0, false);
     clock.rewind(Duration::ZERO);
 }
 
@@ -1382,14 +1612,20 @@ unsafe extern "system" fn BinkWait(movie: *mut c_void) -> i32 {
     clock.since.get_or_insert_with(Instant::now);
     let due = clock.due();
     let Some(late) = clock.elapsed().checked_sub(due) else { return 1 };
-    if late > clock.period * LATE_PERIODS {
-        clock.rewind(due);
+    let lacks = player.sound.as_ref().filter(|_| player.steady).map_or(Some(Duration::ZERO), |sound| sound.lacks());
+    // (Not known at the moment: the next call will tell.)
+    if let Some(lacks) = lacks && late > lacks + clock.period * LATE_PERIODS {
+        clock.rewind(due + lacks);
     }
+    clock.came_due = true;
     0
 }
 
 unsafe extern "system" fn BinkShouldSkip(movie: *mut c_void) -> i32 {
-    let Some(player) = player(movie).filter(|player| !player.paused()) else { return 0 };
+    // (A movie in real time skips late frames when the title takes the next one.)
+    let Some(player) = player(movie).filter(|player| !player.paused() && !player.steady) else {
+        return 0;
+    };
     let mut clock = lock(&player.clock);
     let due = clock.due();
     let late = clock.elapsed().checked_sub(due).is_some_and(|late| late >= clock.period);
@@ -1480,6 +1716,10 @@ mod tests {
     use windows_sys::Win32::System::Threading::{GetThreadId, OpenThread};
 
     pub(super) static SHOWN_ON: AtomicU32 = AtomicU32::new(0);
+    thread_local! {
+        /// Movies opened by this thread stay in real time, as with `LARP_FILM_SOUND=1`.
+        pub(super) static KEEP_TIME: Cell<bool> = const { Cell::new(false) };
+    }
     static SERIAL: Mutex<()> = Mutex::new(());
     const UNTOUCHED: u8 = 0xEE;
     const SIDE: usize = 32;
@@ -2551,6 +2791,287 @@ mod tests {
         assert_eq!(plays(0, Some(9)), (0, vec![]));
         assert_eq!(plays(0, None), (0, vec![]));
         assert_eq!(lock(&TITLE_SOUND).opened.len(), 3);
+    }
+
+    /// The result of a 25 FPS movie that the title played for a while ([`watch`]).
+    #[derive(Debug)]
+    struct Watched {
+        /// Silence after the first sound, in ms.
+        silent: u32,
+        /// How far the sound was ahead of the picture (negative: behind) at each sample, in ms.
+        apart: Vec<i32>,
+        /// The movie's position at the end, in ms, and how long it ran.
+        place: u32,
+        ran: u32,
+    }
+
+    /// Simulates the title playing a movie: it polls `fps` times a second, takes a frame when one
+    /// is due and waits for it, as `0x2ef0e0` of version 1.0.2.1 does. The first packet holds
+    /// `ahead` more frames of sound than its own, as in the title's movies. `stalls`: at these
+    /// times (ms) the title does nothing for that long. `from`: the first frame. `deaf`: until then
+    /// the title takes no sound. Its sound output holds 60 ms and plays on in real time.
+    fn watch(
+        keep: bool,
+        fps: u32,
+        ran: u32,
+        ahead: usize,
+        stalls: &[(u32, u32)],
+        from: Option<u32>,
+        deaf: u32,
+    ) -> Watched {
+        const FRAMES: usize = 200;
+        const PERIOD: u32 = 40;
+        const HELD: usize = 48 * 60;
+        let _serial = serial_with_sound();
+        KEEP_TIME.set(keep);
+        let fourcc = b"KB2n";
+        // Block n of the sound belongs to frame n: its level identifies it.
+        let dc = |block: usize| 2000 + 600 * block as u32;
+        let frames: Vec<Talk> = (1..=FRAMES)
+            .map(|at| {
+                let blocks = if at == 1 {
+                    1..=1 + ahead
+                } else {
+                    at + ahead..=(at + ahead).min(FRAMES)
+                };
+                let levels: Vec<[u32; 1]> = blocks.map(|block| [dc(block)]).collect();
+                let levels: Vec<&[u32]> = levels.iter().map(|level| &level[..]).collect();
+                let mut sound = if levels.is_empty() {
+                    Vec::new()
+                } else {
+                    sound_packet(&levels)
+                };
+                if !sound.is_empty() {
+                    sound[..4].copy_from_slice(&((levels.len() * BLOCK * 2) as u32).to_le_bytes());
+                }
+                (
+                    at % 12 == 1,
+                    vec![sound],
+                    if at % 12 == 1 {
+                        grey(fourcc)
+                    } else {
+                        skip(fourcc)
+                    },
+                )
+            })
+            .collect();
+        let mut disk = Disk {
+            bytes: talkie(fourcc, (25, 1), &[(48000, MONO, 0)], &frames),
+            ..Disk::default()
+        };
+        lock(&TITLE_SOUND).room = 0;
+        let handle = open(&mut disk);
+        KEEP_TIME.set(false);
+        let began = Instant::now();
+        let ms = |at: Instant| at.saturating_duration_since(began).as_millis() as u32;
+        let (mut played, mut silent, mut heard_at): (usize, usize, Option<Instant>) = (0, 0, None);
+        let mut apart = Vec::new();
+        if let Some(from) = from {
+            unsafe { BinkGoto(handle, from, 0) };
+        }
+        show(handle);
+        let mut look = began;
+        let mut stalls = stalls.to_vec();
+        while ms(Instant::now()) < ran {
+            let now = Instant::now();
+            // The title's sound output: it plays 48 samples per ms and has room for the rest.
+            {
+                let mut title = lock(&TITLE_SOUND);
+                let given = title.heard.len();
+                if heard_at.is_none() && given > 0 {
+                    heard_at = Some(now);
+                }
+                if let Some(at) = heard_at {
+                    let due = now.duration_since(at).as_micros() as usize * 48 / 1000;
+                    if due > given + silent {
+                        silent = due - given;
+                    }
+                    played = due - silent;
+                }
+                if ms(now) >= deaf {
+                    title.room = (HELD - (given - played).min(HELD)) * 2;
+                }
+                if played > BLOCK && played < given {
+                    let level = f64::from(title.heard[played / BLOCK * BLOCK + BLOCK / 2]);
+                    let block = ((level * 2048f64.sqrt() / 2.0 - 2000.0) / 600.0).round() as i32;
+                    let sound = (block - 1) * PERIOD as i32 + (played % BLOCK) as i32 / 48;
+                    let clock =
+                        (field(handle, 0x10) as i32 - 1) * PERIOD as i32 + PERIOD as i32 / 2;
+                    apart.push(sound - clock);
+                }
+            }
+            if let Some(at) = stalls.iter().position(|&(at, _)| ms(now) >= at) {
+                let (_, long) = stalls.remove(at);
+                // The sound output continues meanwhile.
+                let until = now + Duration::from_millis(long.into());
+                while Instant::now() < until {
+                    let now = Instant::now();
+                    let mut title = lock(&TITLE_SOUND);
+                    let given = title.heard.len();
+                    if let Some(at) = heard_at {
+                        let due = now.duration_since(at).as_micros() as usize * 48 / 1000;
+                        silent = silent.max(due.saturating_sub(given));
+                        played = due - silent;
+                        title.room = (HELD - (given - played).min(HELD)) * 2;
+                    }
+                    drop(title);
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                look = Instant::now();
+            }
+            if Instant::now() >= look {
+                look += Duration::from_secs(1) / fps;
+                if unsafe { BinkWait(handle) } == 0 {
+                    show_next(handle);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let place = (field(handle, 0x10) - 1) * PERIOD;
+        let ran = ms(Instant::now());
+        unsafe { BinkClose(handle) };
+        Watched {
+            silent: silent as u32 / 48,
+            apart,
+            place,
+            ran,
+        }
+    }
+
+    impl Watched {
+        /// The median of the last half of `apart`.
+        fn settled(&self) -> i32 {
+            let mut last = self.apart[self.apart.len() / 2..].to_vec();
+            last.sort_unstable();
+            last[last.len() / 2]
+        }
+    }
+
+    /// 18 FPS for a 25 FPS movie, equivalent to 22 for a 30 FPS one, which is what an 8 GB card
+    /// reaches in this title.
+    #[test]
+    fn a_film_keeps_time_and_its_sound_whole_at_fewer_fps_than_its_own() {
+        let was = watch(false, 18, 3000, 8, &[], None, 0);
+        assert!(
+            was.silent > 300 && was.place + 500 < was.ran,
+            "LMB's own way: {} ms silent, at {} of {}",
+            was.silent,
+            was.place,
+            was.ran
+        );
+        for (fps, keep) in [(18, true), (9, true), (60, true)] {
+            let now = watch(keep, fps, 3000, 8, &[], None, 0);
+            assert!(now.silent <= 10, "{fps} FPS: {} ms silent", now.silent);
+            assert!(
+                now.place.abs_diff(now.ran) <= 160,
+                "{fps} FPS: at {} of {}",
+                now.place,
+                now.ran
+            );
+            assert!(
+                now.settled().abs() <= 120,
+                "{fps} FPS: {} ms apart",
+                now.settled()
+            );
+        }
+    }
+
+    #[test]
+    fn after_a_stall_a_films_sound_and_picture_go_on_together() {
+        // Shorter than the lead of the sound: not audible.
+        let short = watch(true, 18, 2500, 15, &[(800, 400)], None, 0);
+        assert!(short.silent <= 10, "{} ms silent", short.silent);
+        assert!(
+            short.place.abs_diff(short.ran) <= 160,
+            "at {} of {}",
+            short.place,
+            short.ran
+        );
+        // Longer: silent for the rest of it, then complete again, and the movie is late by that.
+        let long = watch(true, 18, 4500, 10, &[(800, 1500)], None, 0);
+        let rest = 1500 - 10 * 40;
+        assert!(
+            long.silent.abs_diff(rest) <= 150,
+            "{} ms silent for a stall that is {rest} longer",
+            long.silent
+        );
+        assert!(long.settled().abs() <= 120, "{} ms apart", long.settled());
+        assert!(
+            (long.place + long.silent).abs_diff(long.ran) <= 200,
+            "at {} of {}",
+            long.place,
+            long.ran
+        );
+        // Without the switch, more than that is lost, and it goes on.
+        let was = watch(false, 18, 4500, 10, &[(800, 1500)], None, 0);
+        assert!(
+            was.silent > long.silent + 300,
+            "{} ms silent, {} now",
+            was.silent,
+            long.silent
+        );
+    }
+
+    #[test]
+    fn a_title_that_asks_about_a_film_never_waits_for_its_sound() {
+        let _serial = serial_with_sound();
+        KEEP_TIME.set(true);
+        let fourcc = b"KB2n";
+        let frames: Vec<Talk> = (0..40)
+            .map(|_| (true, vec![sound_packet(&[&[SOFT]])], grey(fourcc)))
+            .collect();
+        let mut disk = Disk {
+            bytes: talkie(fourcc, (25, 1), &[(48000, MONO, 0)], &frames),
+            ..Disk::default()
+        };
+        let handle = open(&mut disk);
+        KEEP_TIME.set(false);
+        show(handle);
+        let sound = sound_of(handle);
+        assert_eq!(unsafe { BinkWait(handle) }, 1);
+        // The mixer is in the title's code, which waits for the very thread that calls.
+        let line = lock(&sound.line);
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(
+            unsafe { BinkWait(handle) },
+            0,
+            "late by far, and nothing is left out as long as nobody knows of the sound"
+        );
+        let place = field(handle, 0xc);
+        unsafe { BinkNextFrame(handle) };
+        assert_eq!(field(handle, 0xc), place + 1 + MAX_PASSED);
+        drop(line);
+        unsafe { BinkClose(handle) };
+    }
+
+    #[test]
+    fn a_film_started_in_the_middle_has_the_sound_of_its_place() {
+        for from in [4, 40, 41] {
+            let film = watch(true, 18, 2000, 10, &[], Some(from), 0);
+            assert!(film.silent <= 10, "from {from}: {} ms silent", film.silent);
+            assert!(
+                film.settled().abs() <= 120,
+                "from {from}: {} ms apart",
+                film.settled()
+            );
+            assert!(
+                (film.place - (from - 1) * 40).abs_diff(film.ran) <= 160,
+                "from {from}: at {} of {}",
+                film.place,
+                film.ran
+            );
+        }
+        // Without the switch, the sound of a later position is played.
+        let was = watch(false, 25, 1500, 10, &[], Some(40), 0);
+        assert!(was.settled() > 250, "{} ms apart", was.settled());
+    }
+
+    #[test]
+    fn a_film_that_is_heard_late_is_heard_in_time_with_its_picture() {
+        let film = watch(true, 18, 4000, 10, &[], None, 2000);
+        assert!(film.settled().abs() <= 300, "{} ms apart", film.settled());
+        let was = watch(false, 25, 4000, 10, &[], None, 2000);
+        assert!(was.settled() < -500, "{} ms apart", was.settled());
     }
 
     #[test]
