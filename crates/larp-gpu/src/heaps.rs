@@ -88,7 +88,40 @@ fn isolated_on_large_card(dedicated: u64, mid: bool, isolate: bool) -> bool {
     isolate && dedicated != 0 && !split_card(dedicated, mid)
 }
 
+/// Empty geometry heaps kept where [`own_geometry_heaps`] is what separates them: the 16 MiB that
+/// the one spare heap of the shared kind kept there.
+const GEOMETRY_SPARES: usize = 4;
+
+/// Whether geometry gets heaps of its own on every card under [`LOW_END`], not only up to
+/// [`GEOMETRY_CARD`] (`LARP_GEOMETRY_HEAPS=1`; off by default).
+///
+/// In heaps of 16 MiB, geometry chunks of 4 MiB share space with the 64 KiB chunks of acceleration
+/// structures. A heap lives as long as any part of it does, and one small chunk left in it makes
+/// the place of a geometry chunk unusable: logs from 8 GB cards show 200 to 500 MB of free space in
+/// the layer's heaps during play. (larp-more-better pull request 752, GPL-3.0-or-later.)
+fn own_geometry_heaps(dedicated: u64) -> bool {
+    static WANTED: OnceLock<bool> = OnceLock::new();
+    let wanted = *WANTED.get_or_init(|| {
+        let on = std::env::var("LARP_GEOMETRY_HEAPS").is_ok_and(|v| v.trim() == "1");
+        if on {
+            tracing::info!(
+                "card memory: dedicated geometry heaps on this card (LARP_GEOMETRY_HEAPS)"
+            );
+        }
+        on
+    });
+    wanted && low_end(dedicated)
+}
+
 fn geometry_tiles(kind: Kind, pool: crate::hostmem::Pool, dedicated: u64, len: u64) -> Kind {
+    use crate::hostmem::Pool::Geometry;
+    if kind == Kind::CardTiles
+        && pool == Geometry
+        && len <= GEOMETRY_TILES_HEAP
+        && own_geometry_heaps(dedicated)
+    {
+        return Kind::CardGeomTiles;
+    }
     geometry_tiles_with(kind, pool, dedicated, len, crate::cardmem::mid_tier(), crate::perf_flags::card_subheaps())
 }
 
@@ -257,6 +290,7 @@ impl Kind {
     fn spares(self, dedicated: u64) -> usize {
         match self {
             Kind::Card if !split(dedicated) => card_spares(),
+            Kind::CardGeomTiles if dedicated > GEOMETRY_CARD && own_geometry_heaps(dedicated) => GEOMETRY_SPARES,
             Kind::CardSlabs | Kind::CardRtTiles | Kind::CardGeomTiles => 0,
             _ => 1,
         }
