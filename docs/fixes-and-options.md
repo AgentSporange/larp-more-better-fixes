@@ -170,7 +170,7 @@ A change smaller than its margin cannot be told from chance. The last four switc
 
 - **Every commit type-checks** for `x86_64-pc-windows-msvc` (`cargo check -p larp --lib`), so the history can be bisected.
 - **Release build:** the same code was built on Windows 11 with Rust 1.98.1 on 29 December 2026. Since then only comments, formatting and log texts have changed and unit tests were added, which was verified by comparing the token streams.
-- **Unit tests:** 957 tests of `larp-shader` pass on Linux and none fail (tests that need game files are skipped). The tests of `larp-gpu`, `larp-hle` and `larp` need Windows. Those of `larp-gpu` compile, but none of them have been run on Windows yet.
+- **Unit tests:** of the tests of `larp-shader`, 994 pass on Linux and 39 are skipped by LMB itself. Two fail there because they call Microsoft's DXC, which was not installed. The tests of `larp-gpu`, `larp-hle` and `larp` need Windows. Those of `larp-gpu` compile, but none of them have been run on Windows yet.
 - **Reference:** the switches in the code and in [environment-variables.md](environment-variables.md#fixes-and-options) were compared automatically. None is missing on either side.
 
 ## Credits and licence
