@@ -1661,7 +1661,24 @@ fn variable_lock(s: &State, var: &str) -> Option<LockReason> {
     s.store.lock_policy.reason(var, extra::launch_seed(var))
 }
 
+/// `LARP_LOCK_PRESETS=1`: locks the row that loads a complete preset, so that a stray key press
+/// does not replace individual settings (off by default).
+fn presets_locked() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("LARP_LOCK_PRESETS")
+            .is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true"));
+        if on {
+            tracing::info!("F10: Graphics Preset is locked (LARP_LOCK_PRESETS=1)");
+        }
+        on
+    })
+}
+
 pub(super) fn lock_reason(s: &State, id: SettingId) -> Option<LockReason> {
+    if id == SettingId::GraphicsPreset && presets_locked() {
+        return Some(LockReason::Override);
+    }
     let by_env = |key| opt(s, key).ok().and_then(|o| store::opt_lock(s, o));
     let by_var = |var: &str| variable_lock(s, var);
     match link(id) {
