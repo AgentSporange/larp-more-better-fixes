@@ -26,6 +26,7 @@ mod heap_events;
 #[path = "native/hooks.rs"]
 mod hooks;
 mod frustum;
+mod small_pool;
 mod host_name;
 #[path = "native/jobpool.rs"]
 mod jobpool;

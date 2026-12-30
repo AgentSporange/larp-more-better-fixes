@@ -525,6 +525,7 @@ pub fn run(
     crate::rain::install(&rva_hash_hex, image.base(), image.info().size_of_image as usize, true);
     crate::shadow_tuning::install(&rva_hash_hex, image.base());
     crate::pc_binds::install(&rva_hash_hex, image.base());
+    crate::small_pool::install(&rva_hash_hex, image.base());
     crate::phone_exposure::install(&rva_hash_hex, image.base());
     crate::frustum::install(&rva_hash_hex, image.base());
     crate::hooks::drive_display(&rva_hash_hex, image.base());
