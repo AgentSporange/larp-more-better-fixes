@@ -109,6 +109,9 @@ mod partial_wave_tests;
 mod user_zero_rows_tests;
 include!("distant_shadow.rs");
 pub(crate) mod by_hash;
+// BEGIN program repairs scope
+pub use by_hash::repairs::{repair_mark, repairs_on};
+// END program repairs scope
 pub use by_hash::{RR_RAW, RrRaw, rr_raw, rr_raw as rr_raw_for};
 pub use by_hash::{RrRtBlend, RrStrip, code_key, parse_rr_rt_blend, rr_rt_blend, rr_strip, rules_for, shadow_atlas_layout_hashes, submerged_volume_columns_hash};
 

@@ -369,7 +369,8 @@ pub fn normalized_without_tracing(text: &str) -> Vec<u8> {
     encode_tokens(without_tracing(code_tokens(text)))
 }
 
-const HOOK_SCOPES: [(&str, &str); 4] = [
+const HOOK_SCOPES: [(&str, &str); 5] = [
+    ("program repairs", "emit/by_hash/repairs.rs"),
     ("reflection ray noise", "emit/by_hash/rr_raw.rs"),
     ("window shader", "emit/window_rooms.rs"),
     ("probe light", "emit/by_hash/gi_probes.rs"),

@@ -3088,6 +3088,17 @@ pub mod pc {
         }
     }
 
+    /// Logs the shader fixes that are on, once (`larp_shader::emit::repairs_on`).
+    #[cfg(feature = "runtime-shader-compiler")]
+    fn say_repairs() {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| {
+            for (switch, what) in larp_shader::emit::repairs_on() {
+                tracing::info!("shader fix: {what} ({switch})");
+            }
+        });
+    }
+
     #[derive(Debug, Clone, PartialEq, Eq, Hash)]
     pub struct PcPassKey {
         pub family: PcPipelineFamily,
@@ -3112,6 +3123,8 @@ pub mod pc {
 
         pub fn digest(&self) -> [u8; 32] {
             let _ = crate::hdr::hdr_enabled();
+            #[cfg(feature = "runtime-shader-compiler")]
+            say_repairs();
             self.digest_with(larp_shader_abi::emit::hdr_join::settings())
         }
 
@@ -3125,6 +3138,11 @@ pub mod pc {
                 let program = u64::from_be_bytes(std::array::from_fn(|at| hash[at]));
                 if let Some(tag) = larp_shader_abi::emit::hdr_join::tag(program, join) {
                     h.update(&tag.to_le_bytes());
+                }
+                // (A fixed shader is translated again and cached beside the original translation.)
+                #[cfg(feature = "runtime-shader-compiler")]
+                if let Some(mark) = larp_shader::emit::repair_mark(program) {
+                    h.update(&mark.to_le_bytes());
                 }
             }
             h.update(&self.variant.tag().to_le_bytes());

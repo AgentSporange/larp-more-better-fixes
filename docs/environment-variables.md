@@ -257,3 +257,9 @@ Every switch in this section is off by default. [docs/fixes-and-options.md](fixe
 | `LARP_CARD_RESERVE` | `0`, `1` | `0` | Reserves as much video memory as Windows offers. Not recommended yet. |
 | `LARP_POOL_PAIRS` | `0`, `1` | `0` | Conflicting textures are only kept apart from each other and alias with all others. Not recommended yet. |
 | `LARP_WRITTEN_VIEWS` | `0`, `1` | `0` | Typed UAVs end at their last element where more title data follows. Fixes black interiors with the Series S profile. |
+| `LARP_FAR_TREES` | `0`, `1` | `0` | Shader fix: distant trees and plants no longer vanish for single frames. |
+| `LARP_EMITTER_COUNTS` | `0`, `1` | `0` | Shader fix: invalid particle counts can no longer hang the GPU. |
+| `LARP_LIGHT_EDGES` | `0`, `1` | `0` | Shader fix: no dark triangles on glass at render sizes that are not a multiple of 32. |
+| `LARP_SUN_TILES` | `0`, `1` | `0` | Shader fix: no dark 16x16 squares in sunlight. |
+| `LARP_RAY_PEOPLE` | `0`, `1` | `0` | Shader fix: complete skin layers in ray-traced reflections. |
+| `LARP_ROAD_NORMALS` | `0`, `1` | `0` | Shader fix: no dark specks on roads in headlights. |

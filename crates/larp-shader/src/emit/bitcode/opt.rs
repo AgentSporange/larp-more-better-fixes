@@ -48,6 +48,9 @@ pub use blackwell_reg::{
 use super::pass::{PassConfig, Pipeline};
 use super::uniform_analysis::{Level, Scope, UniformAnalysis};
 
+// BEGIN program repairs scope
+mod road_normals;
+// END program repairs scope
 mod blackwell_reg;
 mod bounded_loops;
 mod cbv_remat;
@@ -1153,6 +1156,13 @@ impl Module {
         if lanes.is_some() {
             p.run(self, "meet_at_group_barriers", |m| m.meet_at_group_barriers(Scope::of_context(ctx)));
         }
+        // BEGIN program repairs scope
+        // After every pass that moves or merges values: the gradients stay at the join where they
+        // are created.
+        if crate::emit::by_hash::repairs::road_normals(crate::emit::by_hash::current_hash()) {
+            p.run(self, "road_normal_gradients", Self::road_normal_gradients);
+        }
+        // END program repairs scope
         self.cliff_cap = None;
         self.allow_byte_loop = false;
         p.finish();

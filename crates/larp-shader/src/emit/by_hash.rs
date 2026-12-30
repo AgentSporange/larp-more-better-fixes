@@ -39,6 +39,9 @@ pub(crate) mod tune_table;
 // BEGIN probe light scope
 pub(crate) mod gi_probes;
 // END probe light scope
+// BEGIN program repairs scope
+pub(crate) mod repairs;
+// END program repairs scope
 
 use crate::dxbc::{Container, FourCC};
 use crate::ir::Reg;
@@ -74,6 +77,9 @@ const S_NOP: u32 = 0xBF80_0000;
 fn code_rules(code: &[u8]) -> impl Iterator<Item = &'static Code> {
     let (len, fnv) = (code.len(), code_key(code));
     CODE.iter()
+        // BEGIN program repairs scope
+        .chain(repairs::code())
+        // END program repairs scope
         .filter(|r| r.every_host || super::host_uses_wave32())
         .filter(move |r| r.len == len && r.fnv == fnv)
 }
@@ -1333,6 +1339,9 @@ fn rules_for_in(container: &[u8], sound_legacy_muls: &[u64]) -> [u8; 32] {
     }
     // END probe light scope
     any |= feed_override(tune_table::override_for(h), &mut f);
+    // BEGIN program repairs scope
+    any |= repairs::feed(h, &mut f);
+    // END program repairs scope
     if let Some(tag) = super::hdr_join::cache_tag(h) {
         f.u64(tag);
         if tag == 41 {
