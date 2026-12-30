@@ -225,3 +225,12 @@ Every switch in this section is off by default. [docs/fixes-and-options.md](fixe
 | `LARP_TRAFFIC` | `0` .. `100` (percent) | `100` | Number of vehicles relative to the title's own. Missions keep their densities. Changed live from `F10` → **Traffic (%)**. |
 | `LARP_PEOPLE` | `0` .. `100` (percent) | `100` | The same for pedestrians. Changed live from `F10` → **People (%)**. |
 | `LARP_LOCK_PRESETS` | `0`, `1` | `0` | Locks the **Graphics Preset** row in `F10`, which replaces every individual setting. |
+| `LARP_CSM_NO_HALFRES` | `1`, `watch` | unset (off) | The sun's shadow maps never drop to half size. `watch` only counts how often the title does it. |
+| `LARP_CSM_LAMBDA` | `0.5` .. `0.95` (e.g. `0.78`) | unset (the title's 0.90 to 0.96) | Lower values extend the sharp range of the sun's shadows. If set at start, `F10` → **Sharp Sun Shadows Reach Further** changes it live. |
+| `LARP_CSM_FULL_FRUSTUM` | `0`, `1` | `0` | The sharpest cascade covers the whole view near the camera instead of a small sphere around the player. |
+| `LARP_CSM_RES` | `1024` .. `4096`, in steps of 256 | unset (`2048`) | Size of the sun's shadow maps at High. |
+| `LARP_FIRST_SPEED` | `0`, `1` | `0` | An object without a previous position gets no velocity. Prevents shadows from breaking up into dots after an object is streamed in or changes its detail. |
+| `LARP_LOCAL_TIER_BOOST` | `1` .. `10` (e.g. `2.5`) | unset | Lamps keep a sharper shadow map from further away, within the title's own limits. |
+| `LARP_LOCAL_NO_DEMOTE` | `0`, `1` | `0` | A lamp close to the player keeps its sharp shadow map as well. |
+| `LARP_LOCAL_BUBBLE_SCALE` | `1` .. `6` (e.g. `2.5`) | unset | Scales the range around the player in which lamps get close-up shadow maps. If set at start, `F10` → **Sharp Lamp Shadows Reach Further** changes it live. |
+| `LARP_LOCAL_RES` | `256` .. `1024`, in steps of 128 | unset (`512`) | Size of the lamps' shadow maps at Medium and High. Not tried in the title yet. |

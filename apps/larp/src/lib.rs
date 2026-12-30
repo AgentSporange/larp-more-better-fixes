@@ -51,6 +51,7 @@ mod prompt_switch;
 mod rain;
 #[path = "native/run.rs"]
 mod run;
+mod shadow_tuning;
 #[cfg(test)]
 #[path = "native/flag_child.rs"]
 mod flag_child;

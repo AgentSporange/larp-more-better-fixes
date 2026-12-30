@@ -47,6 +47,7 @@ pub mod mapmouse;
 pub mod native_pause;
 pub mod hal_bridge;
 pub mod settings;
+pub mod shadows;
 pub mod spin_floor;
 pub mod sunreach;
 pub mod water_order;
