@@ -49,6 +49,7 @@ mod poolfix;
 #[path = "native/poolfull.rs"]
 mod poolfull;
 mod prompt_switch;
+mod queue_yield;
 mod rain;
 #[path = "native/run.rs"]
 mod run;

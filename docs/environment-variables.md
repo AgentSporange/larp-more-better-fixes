@@ -235,3 +235,4 @@ Every switch in this section is off by default. [docs/fixes-and-options.md](fixe
 | `LARP_LOCAL_BUBBLE_SCALE` | `1` .. `6` (e.g. `2.5`) | unset | Scales the range around the player in which lamps get close-up shadow maps. If set at start, `F10` → **Sharp Lamp Shadows Reach Further** changes it live. |
 | `LARP_LOCAL_RES` | `256` .. `1024`, in steps of 128 | unset (`512`) | Size of the lamps' shadow maps at Medium and High. Not tried in the title yet. |
 | `LARP_SMALLPOOL_SCALE` | `2` .. `64` (recommended: `4`) | unset (off) | Enlarges a pool of 16-byte elements that can run out after about an hour (#345). Capped at 1.6 times the title's size by its 16-bit indices. |
+| `LARP_QUEUE_PUT_YIELD` | `0`, `1` | `0` | A thread that waits for its slot in the title's queue pauses, yields and then sleeps instead of spinning. Aimed at stalls on processors with few cores. |
