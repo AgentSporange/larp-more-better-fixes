@@ -1,0 +1,280 @@
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded anstyle v1.0.14
+  Downloaded arrayvec v0.7.8
+  Downloaded anstyle-wincon v3.0.11
+  Downloaded bytemuck_derive v1.12.1
+  Downloaded anyhow v1.0.104
+  Downloaded anstyle-query v1.1.5
+  Downloaded cpufeatures v0.2.17
+  Downloaded itoa v1.0.19
+  Downloaded lazy_static v1.5.1
+  Downloaded block-buffer v0.10.4
+  Downloaded cfg-if v1.0.5
+  Downloaded anstream v1.0.0
+  Downloaded anstyle-parse v1.0.0
+  Downloaded thiserror v2.0.21
+  Downloaded core_maths v0.1.1
+  Downloaded clap_lex v1.1.2
+  Downloaded cpufeatures v0.3.1
+  Downloaded equivalent v1.0.3
+  Downloaded same-file v1.0.6
+  Downloaded heck v0.5.0
+  Downloaded colorchoice v1.0.5
+  Downloaded once_cell_polyfill v1.70.2
+  Downloaded thread_local v1.1.10
+  Downloaded constant_time_eq v0.4.2
+  Downloaded crypto-common v0.1.7
+  Downloaded digest v0.10.7
+  Downloaded is_terminal_polyfill v1.70.2
+  Downloaded strsim v0.11.1
+  Downloaded utf8parse v0.2.2
+  Downloaded windows-strings v0.5.1
+  Downloaded winapi-util v0.1.11
+  Downloaded version_check v0.9.5
+  Downloaded windows-collections v0.3.2
+  Downloaded windows-interface v0.59.3
+  Downloaded windows-numerics v0.3.1
+  Downloaded windows-threading v0.2.1
+  Downloaded mimalloc v0.1.52
+  Downloaded windows-link v0.2.1
+  Downloaded windows-result v0.4.1
+  Downloaded windows-implement v0.60.2
+  Downloaded generic-array v0.14.7
+  Downloaded quote v1.0.47
+  Downloaded shlex v2.0.1
+  Downloaded clap_derive v4.6.9
+  Downloaded nu-ansi-term v0.50.3
+  Downloaded pin-project-lite v0.2.18
+  Downloaded find-msvc-tools v0.1.15
+  Downloaded thiserror-impl v2.0.21
+  Downloaded windows-future v0.3.2
+  Downloaded zmij v1.0.23
+  Downloaded allocator-api2 v0.2.22
+  Downloaded once_cell v1.21.4
+  Downloaded foldhash v0.1.5
+  Downloaded tracing-attributes v0.1.31
+  Downloaded unicode-ident v1.0.27
+  Downloaded smallvec v1.16.6
+  Downloaded windows-core v0.62.2
+  Downloaded sha2 v0.10.9
+  Downloaded bytemuck v1.25.2
+  Downloaded proc-macro2 v1.0.107
+  Downloaded clap v4.6.9
+  Downloaded tracing-core v0.1.36
+  Downloaded walkdir v2.5.1
+  Downloaded blake3 v1.8.7
+  Downloaded serde_core v1.0.230
+  Downloaded sharded-slab v0.1.7
+  Downloaded serde_derive v1.0.230
+  Downloaded memchr v2.8.3
+  Downloaded serde v1.0.230
+  Downloaded typenum v1.20.1
+  Downloaded cc v1.11.3
+  Downloaded clap_builder v4.6.7
+  Downloaded fontdue v0.9.5
+  Downloaded hashbrown v0.15.5
+  Downloaded serde_json v1.0.157
+  Downloaded libm v0.2.16
+  Downloaded ttf-parser v0.25.1
+  Downloaded zlib-rs v0.6.8
+  Downloaded tracing-subscriber v0.3.23
+  Downloaded syn v2.0.119
+  Downloaded syn v3.0.10
+  Downloaded tracing v0.1.44
+  Downloaded object v0.41.0
+  Downloaded libmimalloc-sys v0.1.49
+  Downloaded opus-pure v0.2.4
+  Downloaded iced-x86 v1.22.0
+  Downloaded windows-sys v0.61.2
+  Downloaded windows v0.62.2
+   Compiling unicode-ident v1.0.27
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.15
+   Compiling windows-link v0.2.1
+   Compiling windows-sys v0.61.2
+   Compiling cc v1.11.3
+   Compiling cfg-if v1.0.5
+   Compiling thiserror v2.0.21
+   Compiling blake3 v1.8.7
+   Compiling once_cell v1.21.4
+   Compiling lazy_static v1.5.1
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling tracing-core v0.1.36
+   Compiling libm v0.2.16
+   Compiling anyhow v1.0.104
+   Compiling arrayvec v0.7.8
+   Compiling cpufeatures v0.3.1
+   Compiling constant_time_eq v0.4.2
+   Compiling sharded-slab v0.1.7
+   Compiling thiserror-impl v2.0.21
+   Compiling thread_local v1.1.10
+   Compiling windows-strings v0.5.1
+   Compiling windows-result v0.4.1
+   Compiling larp-tracy v0.1.0 (D:\a\larp-more-better-fixes\larp-more-better-fixes\crates\larp-tracy)
+   Compiling tracing-attributes v0.1.31
+   Compiling windows-interface v0.59.3
+   Compiling windows-implement v0.60.2
+   Compiling memchr v2.8.3
+   Compiling pin-project-lite v0.2.18
+   Compiling smallvec v1.16.6
+   Compiling version_check v0.9.5
+   Compiling larp-core v0.1.0 (D:\a\larp-more-better-fixes\larp-more-better-fixes\crates\larp-core)
+   Compiling generic-array v0.14.7
+   Compiling tracing v0.1.44
+   Compiling windows-core v0.62.2
+   Compiling nu-ansi-term v0.50.3
+   Compiling tracing-subscriber v0.3.23
+   Compiling core_maths v0.1.1
+   Compiling allocator-api2 v0.2.22
+   Compiling foldhash v0.1.5
+   Compiling typenum v1.20.1
+   Compiling equivalent v1.0.3
+   Compiling ttf-parser v0.25.1
+   Compiling hashbrown v0.15.5
+   Compiling object v0.41.0
+   Compiling bytemuck_derive v1.12.1
+   Compiling windows-threading v0.2.1
+   Compiling zlib-rs v0.6.8
+   Compiling serde_core v1.0.230
+   Compiling larp-pe v0.1.0 (D:\a\larp-more-better-fixes\larp-more-better-fixes\crates\larp-pe)
+   Compiling bytemuck v1.25.2
+   Compiling windows-future v0.3.2
+   Compiling fontdue v0.9.5
+   Compiling windows-numerics v0.3.1
+   Compiling windows-collections v0.3.2
+   Compiling larp-shader-abi v0.1.0 (D:\a\larp-more-better-fixes\larp-more-better-fixes\crates\larp-shader-abi)
+   Compiling iced-x86 v1.22.0
+   Compiling zmij v1.0.23
+   Compiling windows v0.62.2
+   Compiling larp-ui v0.1.0 (D:\a\larp-more-better-fixes\larp-more-better-fixes\crates\larp-ui)
+   Compiling larp-loader v0.1.0 (D:\a\larp-more-better-fixes\larp-more-better-fixes\crates\larp-loader)
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling larp-shader v0.1.0 (D:\a\larp-more-better-fixes\larp-more-better-fixes\crates\larp-shader)
+   Compiling larp-deflate v0.1.0 (D:\a\larp-more-better-fixes\larp-more-better-fixes\crates\larp-deflate)
+   Compiling serde_json v1.0.157
+   Compiling utf8parse v0.2.2
+   Compiling once_cell_polyfill v1.70.2
+   Compiling anstyle v1.0.14
+   Compiling anstyle-parse v1.0.0
+   Compiling anstyle-wincon v3.0.11
+   Compiling digest v0.10.7
+   Compiling anstyle-query v1.1.5
+   Compiling libmimalloc-sys v0.1.49
+   Compiling larp-gpu v0.1.0 (D:\a\larp-more-better-fixes\larp-more-better-fixes\crates\larp-gpu)
+   Compiling cpufeatures v0.2.17
+   Compiling larp-formats v0.1.0 (D:\a\larp-more-better-fixes\larp-more-better-fixes\crates\larp-formats)
+   Compiling colorchoice v1.0.5
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling itoa v1.0.19
+   Compiling larp-settings-core v0.1.0 (D:\a\larp-more-better-fixes\larp-more-better-fixes\crates\larp-settings-core)
+   Compiling larp-ingame-ui v0.1.0 (D:\a\larp-more-better-fixes\larp-more-better-fixes\crates\larp-ingame-ui)
+   Compiling anstream v1.0.0
+   Compiling sha2 v0.10.9
+   Compiling larp-pipeline v0.1.0 (D:\a\larp-more-better-fixes\larp-more-better-fixes\crates\larp-pipeline)
+   Compiling larp-ui-d3d12 v0.1.0 (D:\a\larp-more-better-fixes\larp-more-better-fixes\crates\larp-ui-d3d12)
+   Compiling winapi-util v0.1.11
+   Compiling larp-weather v0.1.0 (D:\a\larp-more-better-fixes\larp-more-better-fixes\crates\larp-weather)
+   Compiling serde v1.0.230
+   Compiling strsim v0.11.1
+   Compiling heck v0.5.0
+   Compiling clap_lex v1.1.2
+   Compiling larp-hle v0.1.0 (D:\a\larp-more-better-fixes\larp-more-better-fixes\crates\larp-hle)
+   Compiling clap_builder v4.6.7
+   Compiling clap_derive v4.6.9
+   Compiling same-file v1.0.6
+   Compiling larp-game v0.1.0 (D:\a\larp-more-better-fixes\larp-more-better-fixes\crates\larp-game)
+   Compiling serde_derive v1.0.230
+   Compiling opus-pure v0.2.4
+   Compiling larp v0.1.0 (D:\a\larp-more-better-fixes\larp-more-better-fixes\apps\larp)
+   Compiling mimalloc v0.1.52
+   Compiling walkdir v2.5.1
+   Compiling clap v4.6.9
+   Compiling larp-recomp v0.1.0 (D:\a\larp-more-better-fixes\larp-more-better-fixes\crates\larp-recomp)
+warning: unnecessary parentheses around block return value
+    --> crates\larp-gpu\src\poolheap.rs:1615:13
+     |
+1615 |             (desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D
+     |             ^
+1616 |                 && (volumes || tier < D3D12_TILED_RESOURCES_TIER_3.0))
+     |                                                                      ^
+     |
+     = note: `#[warn(unused_parens)]` (part of `#[warn(unused)]`) on by default
+help: remove these parentheses
+     |
+1615 ~             desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D
+1616 ~                 && (volumes || tier < D3D12_TILED_RESOURCES_TIER_3.0)
+     |
+
+warning: `larp-gpu` (lib) generated 1 warning (run `cargo fix --lib -p larp-gpu` to apply 1 suggestion)
+    Finished `release` profile [optimized] target(s) in 9m 07s
+size 40813056
+sha256 7EE1638A2F642CC8D804256F3BE20091462C9CCF836FBFCCF69B4BBE15E923AD
+
+          1    0 01F79D60 D3D12SDKPath = D3D12SDKPath
+          2    1 025D6320 D3D12SDKVersion = D3D12SDKVersion
+          4    3 011DF140 nvi_runtime_init_v1 = nvi_runtime_init_v1
+
+Microsoft (R) COFF/PE Dumper Version 14.44.35230.0
+Copyright (C) Microsoft Corporation.  All rights reserved.
+
+
+Dump of file target\x86_64-pc-windows-msvc\release\larp_runtime.dll
+
+File Type: DLL
+
+  Image has the following dependencies:
+
+    KERNEL32.dll
+    USER32.dll
+    SHELL32.dll
+    ntdll.dll
+    api-ms-win-core-synch-l1-2-0.dll
+    advapi32.dll
+    gdi32.dll
+    oleaut32.dll
+    dxgi.dll
+    d3dcompiler_47.dll
+    ole32.dll
+    combase.dll
+    kernel32.dll
+    api-ms-win-core-winrt-error-l1-1-0.dll
+    api-ms-win-core-memory-l1-1-6.dll
+    bcryptprimitives.dll
+    api-ms-win-core-memory-l1-1-5.dll
+    psapi.dll
+    wintrust.dll
+    dwmapi.dll
+    hid.dll
+    setupapi.dll
+    ADVAPI32.dll
+    IMM32.dll
+    api-ms-win-shcore-scaling-l1-1-1.dll
+    MSVCP140.dll
+    VCRUNTIME140.dll
+    VCRUNTIME140_1.dll
+    api-ms-win-crt-math-l1-1-0.dll
+    api-ms-win-crt-string-l1-1-0.dll
+    api-ms-win-crt-runtime-l1-1-0.dll
+    api-ms-win-crt-stdio-l1-1-0.dll
+    api-ms-win-crt-environment-l1-1-0.dll
+    api-ms-win-crt-heap-l1-1-0.dll
+    api-ms-win-crt-convert-l1-1-0.dll
+
+  Image has the following delay load dependencies:
+
+    d3d12.dll
+    winmm.dll
+    xinput1_4.dll
+
+  Summary
+
+     3752000 .data
+       D1000 .pdata
+      A1F000 .rdata
+       3B000 .reloc
+     1AD9000 .text
