@@ -1013,10 +1013,10 @@ impl Context {
         // SAFETY: the paced list is ordered after prepare and previous presents on the queue.
         unsafe {
             if generated.is_some() {
-                list.ResourceBarrier(&[transition(source, crate::dlssfg::PICTURE_REST, READ)]);
+                list.ResourceBarrier(&[transition(source, crate::fgbeside::rest(), READ)]);
             }
             list.ResourceBarrier(&[
-                transition(shown, crate::dlssfg::PICTURE_REST, READ),
+                transition(shown, crate::fgbeside::rest(), READ),
                 transition(output, output_rest, UAV),
             ]);
         }
@@ -1092,11 +1092,11 @@ impl Context {
         // SAFETY: restore the inputs and output for the caller's copy or draw.
         unsafe {
             list.ResourceBarrier(&[
-                transition(shown, READ, crate::dlssfg::PICTURE_REST),
+                transition(shown, READ, crate::fgbeside::rest()),
                 transition(output, UAV, output_rest),
             ]);
             if generated.is_some() {
-                list.ResourceBarrier(&[transition(source, READ, crate::dlssfg::PICTURE_REST)]);
+                list.ResourceBarrier(&[transition(source, READ, crate::fgbeside::rest())]);
             }
             if let Some(ngx) = self.ngx.as_ref().filter(|_| used_ngx) {
                 list.ResourceBarrier(&[transition(ngx.output(), READ, UAV)]);

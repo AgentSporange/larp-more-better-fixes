@@ -2318,6 +2318,8 @@ struct Presenting {
     /// True after a single transient `0xBAD0_0002` (`PlatformError`) evaluation
     /// triggered a clean NGX feature recreate with `DLSSG.Reset = 1`.
     platform_error_retried: bool,
+    /// FSR frame generation on a queue of its own, where that is asked for.
+    beside: Option<crate::fgbeside::Beside>,
 }
 
 // SAFETY: host objects that are free-threaded (a swap chain, a fence, lists
@@ -2618,6 +2620,7 @@ impl Presenting {
             step: Duration::from_micros(33_333),
             failures: 0,
             platform_error_retried: false,
+            beside: crate::fgbeside::Beside::new(host),
         })
     }
 
@@ -2654,6 +2657,8 @@ impl Presenting {
         };
         let has_pq = self.present_queue.is_some();
         let next = self.sent + 1;
+        // Resources that a list on the other queue still uses ([`crate::fgbeside`]).
+        let behind = self.beside.as_ref().map_or(0, |b| b.behind(finished));
         // SAFETY: the list's last run has finished; `record` records into
         // an open list; the list is closed before it runs.
         let prepared = unsafe {
@@ -2666,6 +2671,9 @@ impl Presenting {
                 if submit && has_pq && after_shown != 0 {
                     host.with_queue(crate::queues::GRAPHICS, |g| g.Wait(&self.shown_fence, after_shown))?;
                 }
+                if submit && behind != 0 {
+                    host.with_queue(crate::queues::GRAPHICS, |g| g.Wait(&self.fence, behind))?;
+                }
                 Ok(submit)
             })()
         };
@@ -2676,11 +2684,16 @@ impl Presenting {
                 RunOutcome::NotSubmitted
             }
             Ok(true) => {
-                let run_outcome = host.with_graphics_queue(|| host.run_own(&self.lists[index].list, &self.fence, next));
+                // If a second list follows on the other queue, that one signals our fence.
+                let signalled = self.beside.as_ref().filter(|b| b.is_open()).map_or(&self.fence, |b| b.ready());
+                let run_outcome = host.with_graphics_queue(|| host.run_own(&self.lists[index].list, signalled, next));
                 match run_outcome {
                     crate::host::OwnRun::Submitted => {
                         self.sent = next;
                         self.lists[index].sent = next;
+                        if let Some(b) = self.beside.as_mut().filter(|b| b.is_open()) {
+                            b.send(host, &self.fence, next);
+                        }
                         RunOutcome::Submitted
                     }
                     crate::host::OwnRun::NotSubmitted(e) => {
@@ -3230,8 +3243,9 @@ impl Presenting {
             Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
             ..Default::default()
         };
-        let kept = texture(&desc, PICTURE_REST)?;
-        let generated = (0..count).map(|_| texture(&desc, PICTURE_REST)).collect::<Option<Vec<_>>>()?;
+        let rest = crate::fgbeside::rest();
+        let kept = texture(&desc, rest)?;
+        let generated = (0..count).map(|_| texture(&desc, rest)).collect::<Option<Vec<_>>>()?;
         // As the title's, less what only its own use needs: a copy is
         // written by copies and read by the draw.
         let over = over_descs
@@ -4514,6 +4528,23 @@ fn present_frame(
     let mut prepared = false;
     let mut reset = base_reset;
     let generated_slice = &pictures.generated[..each as usize];
+    // FSR generates its frames in a second list on a queue of its own, where that is asked for
+    // ([`crate::fgbeside`]).
+    let rest = crate::fgbeside::rest();
+    let second = (warp_capture.is_none()
+        && !crate::mv_flicker::enabled()
+        && feature.as_deref().is_some_and(
+            |f| matches!(&f.of, Of::Fsr(context) if context.library() == crate::ffx::Library::Amd),
+        ))
+    .then(|| {
+        let made_there = p.batches[slot].as_ref().map_or(0, |b| b.eval);
+        // SAFETY: our fence.
+        let finished = unsafe { p.fence.GetCompletedValue() };
+        p.beside
+            .as_mut()
+            .and_then(|b| b.open(&host.device, finished, made_there))
+    })
+    .flatten();
     let mut burst_copy: Option<crate::bug_bundle::BurstCopy> = None;
     let mut mvf_ticket: Option<crate::mv_flicker::PresentTicket> = None;
     let mvf_submit_gen = SUBMITTED_GEN.load(Acquire);
@@ -4543,7 +4574,11 @@ fn present_frame(
                 unread.extend(from);
             }
             crate::barriers::record_textures_q(list, &read, false);
-            list.ResourceBarrier(&[transition(&pictures.kept, PICTURE_REST, D3D12_RESOURCE_STATE_COPY_DEST)]);
+            list.ResourceBarrier(&[transition(
+                &pictures.kept,
+                rest,
+                D3D12_RESOURCE_STATE_COPY_DEST,
+            )]);
             list.CopyResource(&pictures.kept, &shown.texture);
             if bundle.0 != 0 {
                 burst_copy = crate::bug_bundle::record_burst_copy(&host.device, list, &shown.texture);
@@ -4554,11 +4589,25 @@ fn present_frame(
                 list.ResourceBarrier(&[transition(ours, D3D12_RESOURCE_STATE_COPY_DEST, OVER_REST)]);
             }
             crate::barriers::record_textures_q(list, &unread, false);
+            let copied = if second.is_some() {
+                rest
+            } else {
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE
+            };
             list.ResourceBarrier(&[transition(
                 &pictures.kept,
                 D3D12_RESOURCE_STATE_COPY_DEST,
-                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                copied,
             )]);
+            // Everything below goes into the second list, where there is one.
+            let list = second.as_ref().unwrap_or(list);
+            if second.is_some() {
+                list.ResourceBarrier(&[transition(
+                    &pictures.kept,
+                    rest,
+                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                )]);
+            }
             if let Some(((warp, capture), motion)) = warp.as_mut().zip(warp_capture).zip(warp_camera.as_ref()) {
                 let captured_state = if warp_uses_kept {
                     D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE
@@ -4574,11 +4623,12 @@ fn present_frame(
             } else {
                 ordinary_hudless
             };
-            let ui_for_eval = if bare_used { None } else { opt_ui_plane };
+            // (FSR takes no interface plane, and a compute list could not transition it.)
+            let ui_for_eval = if bare_used || second.is_some() { None } else { opt_ui_plane };
             if let Some(feature) = &feature {
                 let to_write: Vec<_> = generated_slice
                     .iter()
-                    .map(|g| transition(g, PICTURE_REST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS))
+                    .map(|g| transition(g, rest, D3D12_RESOURCE_STATE_UNORDERED_ACCESS))
                     .collect();
                 list.ResourceBarrier(&to_write);
                 if let Some(hudless) = hudless {
@@ -4718,7 +4768,7 @@ fn present_frame(
                 }
                 let to_show: Vec<_> = generated_slice
                     .iter()
-                    .map(|g| transition(g, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, PICTURE_REST))
+                    .map(|g| transition(g, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, rest))
                     .collect();
                 list.ResourceBarrier(&to_show);
                 if let Some(ui_tex) = ui_for_eval {
@@ -4763,10 +4813,20 @@ fn present_frame(
                     Some(&mvf_in),
                 );
             }
-            list.ResourceBarrier(&[transition(&pictures.kept, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, PICTURE_REST)]);
+            list.ResourceBarrier(&[transition(
+                &pictures.kept,
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                rest,
+            )]);
         }
         true
     });
+    if let (true, Some(beside)) = (second.is_some(), p.beside.as_mut()) {
+        // None of it ran: the frame is presented without generated ones.
+        if beside.not_sent() {
+            failure.get_or_insert_with(|| "its own queue did not take the picture".to_owned());
+        }
+    }
     if run_outcome.submitted() {
         crate::mv_flicker::commit_direct_fence(mvf_ticket, p.fence.clone(), p.sent);
     } else {

@@ -268,3 +268,4 @@ Every switch in this section is off by default. [docs/fixes-and-options.md](fixe
 | `LARP_FILM_SOUND` | `0`, `1` | `0` | In-game movies with sound stay in real time and skip late frames, so that their sound is complete at low frame rates (#1077). |
 | `LARP_POOL_ALL` | `0`, `1` | `0` | Aliases the inputs of DLSS Ray Reconstruction while it is off. Switching it on then needs a restart. Not recommended yet. |
 | `LARP_SCOPE_WAIT` | `0`, `1` | `0` | A CPU fence wait of the title ends at its own signal. Aimed at rifle scopes and binoculars. Not tried in the title yet. |
+| `LARP_FG_BESIDE` | `0`, `1` | `0` | FSR frame generation on a compute queue of its own. Needs LMB's present queue. Not tried in the title yet. |
