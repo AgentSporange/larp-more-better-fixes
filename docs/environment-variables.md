@@ -250,3 +250,4 @@ Every switch in this section is off by default. [docs/fixes-and-options.md](fixe
 | `LARP_UPLOAD_THREAD` | `0`, `1` | `0` | Submits copy-queue work from a thread of its own. No effect together with `LARP_PRECISE_COPY_WAIT`. |
 | `LARP_DETAIL_POINTS` | `0`, `1` | `0` | Limits a per-vehicle list that overflows a stack buffer after a long pause (build 1.0.2.1). |
 | `LARP_MOST_FPS` | `30` .. `1000` | unset (off) | Highest frame rate the title starts frames at, including fades and menus. A lower limit in `F10` still applies. |
+| `LARP_LAMP_LIST` | `0`, `1` | `0` | Places the title's light list in one piece. Fixes missing lamp light in the lower part of the picture on cards that alias textures (#410). |

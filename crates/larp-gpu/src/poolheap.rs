@@ -1233,10 +1233,11 @@ enum Exempt {
     WetCoat,
     Reflection,
     PtStep1,
+    LampList,
 }
 
-pub(crate) const EXEMPT_REASONS: [&str; Exempt::PtStep1 as usize + 1] =
-    ["guide", "guide_shaped", "depth_stencil", "wet_coat", "reflection", "pt_step1"];
+pub(crate) const EXEMPT_REASONS: [&str; Exempt::LampList as usize + 1] =
+    ["guide", "guide_shaped", "depth_stencil", "wet_coat", "reflection", "pt_step1", "lamp_list"];
 
 static EXEMPT: [[AtomicU64; 2]; EXEMPT_REASONS.len()] = [const { [const { AtomicU64::new(0) }; 2] }; EXEMPT_REASONS.len()];
 
@@ -1265,7 +1266,38 @@ pub(crate) fn report_exempt() {
     );
 }
 
+/// Whether the pool's volume textures are placed in one piece instead of tiled (`LARP_LAMP_LIST=1`;
+/// off by default).
+///
+/// The title stores the lights that reach each 8x8-pixel cluster in a volume texture of 13 slices
+/// at an eighth of the render resolution (`CS_ClusterDepth`, `CS_PrescalarizeLightLoop`), which its
+/// tiled lighting reads. With the pool laid out in tiles, that list is a reserved texture of
+/// 32x32x16 texels per tile. At 1712x960 (DLSS Quality for 2560x1440) it is 7 tiles wide, and
+/// screenshots show no lamp light on the ground below row 512, the end of its second row of tiles;
+/// at 2224x928 and 2224x1248 (9 tiles) other players report the same (larp-more-better #410). At
+/// every resolution with an even number of tiles the lamps are right. Placed in one piece, as on a
+/// card without tiled volumes, no volume texture goes through the tiles; the list itself, some 1.3
+/// MB, gets memory of its own, as on cards without aliasing.
+pub(crate) fn volumes_in_one_piece() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_LAMP_LIST").is_ok_and(|v| v.trim() == "1"))
+}
+
+/// The title's list of lights per 8x8-pixel cluster ([`volumes_in_one_piece`]): 13 slices of
+/// `R32_UINT`. No other texture of the title has that shape.
+fn is_lamp_list(desc: &D3D12_RESOURCE_DESC) -> bool {
+    const R32_TYPELESS: i32 = 39;
+    const R32_UINT: i32 = 42;
+    desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D
+        && desc.DepthOrArraySize == 13
+        && desc.MipLevels == 1
+        && matches!(desc.Format.0, R32_TYPELESS | R32_UINT)
+}
+
 fn exempt_from_pool(object: usize, desc: &D3D12_RESOURCE_DESC, rr_enabled: bool) -> Option<Exempt> {
+    if is_lamp_list(desc) && volumes_in_one_piece() {
+        return Some(Exempt::LampList);
+    }
     let registered = is_rr_pt_target(object);
     if !registered && !rr_enabled {
         return None;
@@ -1465,9 +1497,16 @@ fn tiled_gate(one_heap: bool, tier: i32, nvidia: bool, wine: bool) -> bool {
 }
 
 fn whole_in_tiles(desc: &D3D12_RESOURCE_DESC, tier: i32) -> bool {
+    whole_in_tiles_with(desc, tier, volumes_in_one_piece())
+}
+
+fn whole_in_tiles_with(desc: &D3D12_RESOURCE_DESC, tier: i32, volumes: bool) -> bool {
     desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER
         || (desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL).0 != 0
-        || (desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D && tier < D3D12_TILED_RESOURCES_TIER_3.0)
+        || {
+            (desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D
+                && (volumes || tier < D3D12_TILED_RESOURCES_TIER_3.0))
+        }
 }
 
 fn isolate(
@@ -1914,6 +1953,23 @@ fn lay_out(
         heaps.push(heap);
     }
     COUNT[LAID_OUT].fetch_add(1, Relaxed);
+    if volumes_in_one_piece() {
+        // (The light list was left out of `ones` above.)
+        let list = members
+            .range(range.0..range.1)
+            .filter_map(|(_, at)| at.last())
+            .find(|m| is_lamp_list(&m.desc));
+        let volumes = ones
+            .iter()
+            .filter(|o| o.desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D)
+            .count();
+        tracing::info!(
+            list = ?list.map(|m| [m.desc.Width, u64::from(m.desc.Height), u64::from(m.desc.DepthOrArraySize)]),
+            volumes,
+            tiled,
+            "alias pool: volume textures are placed in one piece, the light list has memory of its own (LARP_LAMP_LIST)"
+        );
+    }
     LAST[0].store(ones.len() as u64, Relaxed);
     LAST[1].store(own, Relaxed);
     LAST[2].store(held, Relaxed);
@@ -2595,6 +2651,24 @@ mod tiled_tests {
         assert!(whole_in_tiles(&depth, tier3));
         assert!(whole_in_tiles(&volume, tier2));
         assert!(!whole_in_tiles(&volume, tier3));
+        assert!(whole_in_tiles_with(&volume, tier3, true));
+        assert!(!whole_in_tiles_with(&color, tier3, true));
+    }
+
+    #[test]
+    fn only_the_lamps_list_is_taken_for_it() {
+        use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_FORMAT_R16_FLOAT, DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_R32_UINT};
+        let volume = |format: DXGI_FORMAT, depth: u16, mips: u16| D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE3D, Width: 214, Height: 120, DepthOrArraySize: depth, MipLevels: mips,
+            Format: format, ..Default::default()
+        };
+        assert!(is_lamp_list(&volume(DXGI_FORMAT_R32_UINT, 13, 1)));
+        assert!(is_lamp_list(&volume(DXGI_FORMAT_R32_TYPELESS, 13, 1)));
+        for other in [volume(DXGI_FORMAT_R32_UINT, 64, 1), volume(DXGI_FORMAT_R16_FLOAT, 13, 1), volume(DXGI_FORMAT_R32_UINT, 13, 2)] {
+            assert!(!is_lamp_list(&other));
+        }
+        let flat = D3D12_RESOURCE_DESC { Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D, ..volume(DXGI_FORMAT_R32_UINT, 13, 1) };
+        assert!(!is_lamp_list(&flat));
     }
 
     #[test]
