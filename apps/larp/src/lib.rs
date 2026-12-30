@@ -48,6 +48,7 @@ mod pieces;
 mod poolfix;
 #[path = "native/poolfull.rs"]
 mod poolfull;
+mod process_priority;
 mod prompt_switch;
 mod queue_yield;
 mod rain;
