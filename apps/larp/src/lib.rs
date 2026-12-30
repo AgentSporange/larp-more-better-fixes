@@ -65,6 +65,7 @@ mod spawn_spot;
 mod subrender;
 mod test_drive;
 mod thread_policy;
+mod picture_faults;
 #[path = "native/title_opt.rs"]
 mod title_opt;
 #[path = "native/tupdate_trace.rs"]

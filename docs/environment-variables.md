@@ -240,3 +240,4 @@ Every switch in this section is off by default. [docs/fixes-and-options.md](fixe
 | `LARP_PROCESS_PRIORITY` | `above` | unset (normal) | Runs the process one priority class above normal. A class set from outside is respected. |
 | `LARP_TARGETS_STAY` | `0`, `1` | `0` | Below 10 GiB of video memory: render targets, and heaps that can hold them, are evicted last. |
 | `LARP_DEAD_ENDS` | `0`, `1` | `0` | Guards nine sites where the title crashes or hangs (build 1.0.2.1). |
+| `LARP_PICTURE_FAULTS` | `0`, `1` | `0` | Fixes flickering small objects near the player and black windows seen from under water (build 1.0.2.1). |
