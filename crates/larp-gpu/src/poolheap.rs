@@ -1581,6 +1581,49 @@ fn covered_pages(pages: &[[usize; 2]], spans: &[Span]) -> Vec<bool> {
     pages.iter().map(|&page| spans.iter().any(|&(p, lo, hi)| p == page && lo == 0 && hi == PAGE)).collect()
 }
 
+/// Whether the tiles of a member are numbered by title address (`LARP_POOL_TILES=1`; by default LMB
+/// numbers them by distinct page).
+fn tiles_by_address() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_POOL_TILES").is_ok_and(|v| v.trim() == "1"))
+}
+
+/// A member's pages, and which of them it covers completely, by the tile of its host copy they lie
+/// under, for [`tile_layout`]. `distinct` has each page once and no holes, but the number of a tile
+/// follows the title's addresses. An address without a page (a hole), or one that maps a page
+/// again, therefore keeps a private tile. Otherwise every later page moves to an unrelated tile,
+/// where two textures then overwrite each other. Only the first mapping of a page may be aliased,
+/// and only if it is covered completely. (recompdev/tequila `fd7a1c7`, larp-more-better pull
+/// request 614, both GPL-3.0-or-later.)
+fn pages_by_tile(
+    distinct: &[[usize; 2]],
+    mapped: &[(usize, [usize; 2])],
+    address: usize,
+    end: usize,
+    tiles: usize,
+) -> (Vec<[usize; 2]>, Vec<bool>) {
+    let base = address & !(PAGE - 1);
+    let first = mapped.partition_point(|p| p.0 < base);
+    let (mut pages, mut covered) = (Vec::new(), Vec::new());
+    let mut left = distinct.iter();
+    let mut next = left.next();
+    for &(at, page) in &mapped[first..] {
+        let tile = (at - base) / PAGE;
+        if at >= end || tile >= tiles || next.is_none() {
+            break;
+        }
+        if next != Some(&page) {
+            continue; // Shown before.
+        }
+        next = left.next();
+        pages.resize(tile, [0; 2]);
+        covered.resize(tile, false);
+        pages.push(page);
+        covered.push(at >= address && end - at >= PAGE);
+    }
+    (pages, covered)
+}
+
 fn common_bytes(spans: &[&[Span]]) -> Vec<Vec<u64>> {
     let n = spans.len();
     let mut on_page: HashMap<[usize; 2], Vec<(usize, usize, usize)>> = HashMap::new();
@@ -1881,7 +1924,29 @@ fn lay_out(
                     .collect(),
                 None => vec![vec![u32::MAX; ones.len()]; ones.len()],
             };
-            let rules = Tiles { whole: &whole, pages_of: &pages_of, covered: &covered, shares: &shares, budget: &budget };
+            let by_address = tiles_by_address().then(|| {
+    let (by_tile, covered): (Vec<_>, Vec<_>) = ones
+        .iter()
+        .zip(&pages_of)
+        .map(|(o, its)| {
+            let tiles = o.size.div_ceil(PAGE as u64) as usize;
+            pages_by_tile(its, &pages, o.address, o.address + o.bytes as usize, tiles)
+        })
+        .unzip();
+    let moved = by_tile.iter().zip(&pages_of).filter(|(a, b)| a != b).count();
+    tracing::info!(moved, "alias pool: tiles numbered by address (LARP_POOL_TILES); textures with holes or repeated pages");
+    (by_tile, covered)
+});
+            let (tiles_of, covered) = by_address
+                .as_ref()
+                .map_or((&pages_of, &covered), |b| (&b.0, &b.1));
+            let rules = Tiles {
+                whole: &whole,
+                pages_of: tiles_of,
+                covered,
+                shares: &shares,
+                budget: &budget,
+            };
             let (offsets, maps, top) = tile_layout(&sized, &rules);
             let mut placed: Vec<(u64, u64, usize)> =
                 (0..ones.len()).filter(|&i| whole[i]).map(|i| (offsets[i], offsets[i] + ones[i].size, i)).collect();
@@ -2790,6 +2855,57 @@ mod tiled_tests {
         let rules = Tiles { whole: &[false, false], pages_of: &pages_of, covered: &covered, shares: &shares, budget: &budget };
         let (_, maps, top) = tile_layout(&sizes, &rules);
         assert_eq!((maps[0].as_deref(), maps[1].as_deref(), top), (Some(&[0][..]), Some(&[0][..]), 1));
+    }
+
+    /// Two members of one pool: the first covers pages `a` and `b` with a hole, or `a` again,
+    /// between them, the second covers `b` alone. They may only meet on the tile over `b`.
+    #[test]
+    fn holes_and_repeated_pages_never_shift_a_shared_tile() {
+        let (a, b) = ([3, 0], [3, 1]);
+        let distinct = vec![vec![a, b], vec![b]];
+        let shares = shares_of(&distinct);
+        let sizes = [(3 * T, T), (T, T)];
+        let budget = unbounded(2);
+        for repeat in [false, true] {
+            let mut mapped = vec![(PAGE, a), (3 * PAGE, b)];
+            if repeat {
+                mapped.insert(1, (2 * PAGE, a));
+            }
+            let (pages, covered) = pages_by_tile(&distinct[0], &mapped, PAGE, 4 * PAGE, 3);
+            assert_eq!(pages, [a, [0; 2], b]);
+            assert_eq!(covered, [true, false, true]);
+            let pages_of = [pages, vec![b]];
+            let covered = [covered, vec![true]];
+            for whole in [[false, false], [true, false]] {
+                let rules = Tiles {
+                    whole: &whole,
+                    pages_of: &pages_of,
+                    covered: &covered,
+                    shares: &shares,
+                    budget: &budget,
+                };
+                let (_, maps, top) = tile_layout(&sizes, &rules);
+                assert_eq!(top, 3);
+                assert_eq!(
+                    maps[1].as_deref(),
+                    Some(&[2][..]),
+                    "repeat {repeat}, whole {whole:?}"
+                );
+            }
+            assert_eq!(
+                pages_by_tile(&distinct[0], &mapped, PAGE, 4 * PAGE, 2),
+                (vec![a], vec![true])
+            );
+        }
+        let mapped = [(0, a), (PAGE, a)];
+        assert_eq!(
+            pages_by_tile(&[a], &mapped, PAGE / 2, 2 * PAGE, 2),
+            (vec![a], vec![false])
+        );
+        assert_eq!(
+            pages_by_tile(&[], &mapped, 0, 2 * PAGE, 2),
+            (vec![], vec![])
+        );
     }
 
     #[test]
