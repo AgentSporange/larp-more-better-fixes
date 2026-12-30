@@ -1178,6 +1178,101 @@ fn is_coat_format(format: DXGI_FORMAT) -> bool {
     matches!(format, DXGI_FORMAT_B8G8R8A8_TYPELESS | DXGI_FORMAT_B8G8R8A8_UNORM)
 }
 
+/// `LARP_POOL_OWN=<MB>`: render targets get memory of their own, up to this many megabytes, instead
+/// of a place in the shared heap (off by default). In the heap they consist of tiles scattered over
+/// it, and each time the title takes one into use, the GPU finishes its work and clears it first:
+/// 64 times a frame at 1712x960. The five 32-bit targets of the G-buffer and the depth buffer are
+/// exempt already ([`exempt_by_shape`]); the motion vectors, the lighting targets and most of the
+/// later ones are not.
+fn alone_budget() -> u64 {
+    static BYTES: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *BYTES.get_or_init(|| {
+        std::env::var("LARP_POOL_OWN")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(0)
+            .min(4096)
+            << 20
+    })
+}
+
+/// The order in which render targets get memory of their own; `None`: it stays in the pool.
+fn turn_of(desc: &D3D12_RESOURCE_DESC) -> Option<u8> {
+    let plain = desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
+        && desc.MipLevels <= 1
+        && desc.DepthOrArraySize == 1
+        && desc.SampleDesc.Count <= 1
+        && desc.Width >= 512
+        && desc.Height >= 288;
+    if !plain || !desc.Flags.contains(D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) {
+        return None;
+    }
+    Some(match desc.Format {
+        // Two components of 16 bits: motion vectors.
+        DXGI_FORMAT(33..=38) => 0,
+        // Lighting targets, 32 and 64 bits per pixel.
+        DXGI_FORMAT(26) => 1,
+        DXGI_FORMAT(9..=14) => 2,
+        DXGI_FORMAT(23..=25) => 3,
+        _ => 4,
+    })
+}
+
+/// Selects those of `all` (address, order, bytes) that get memory of their own: by order, the
+/// largest first, as long as they fit.
+fn that_fit(mut all: Vec<(usize, u8, u64)>, budget: u64) -> Vec<(usize, u8, u64)> {
+    all.sort_by_key(|&(address, turn, bytes)| (turn, std::cmp::Reverse(bytes), address));
+    let mut left = budget;
+    all.retain(|&(_, _, bytes)| {
+        let fits = bytes <= left;
+        left -= if fits { bytes } else { 0 };
+        fits
+    });
+    all
+}
+
+/// The addresses of the render targets in `range` that get memory of their own ([`alone_budget`]).
+fn drawn_alone(
+    host: &crate::host::Host,
+    members: &BTreeMap<usize, Vec<Member>>,
+    range: (usize, usize),
+    rr_enabled: bool,
+) -> std::collections::HashSet<usize> {
+    let budget = alone_budget();
+    if budget == 0 {
+        return Default::default();
+    }
+    let all: Vec<(usize, u8, u64)> = members
+        .range(range.0..range.1)
+        .filter_map(|(&address, at)| {
+            let m = at.last()?;
+            let turn = turn_of(&m.desc).filter(|_| m.exemption(&m.desc, rr_enabled).is_none())?;
+            // SAFETY: a plain query on a live device.
+            let info = unsafe { host.device.GetResourceAllocationInfo(0, &[m.desc]) };
+            (info.SizeInBytes != u64::MAX && info.Alignment != 0).then_some((
+                address,
+                turn,
+                info.SizeInBytes,
+            ))
+        })
+        .collect();
+    let (count, asked) = (all.len(), all.iter().map(|one| one.2).sum::<u64>());
+    let chosen = that_fit(all, budget);
+    let mut turns = [0; 5];
+    chosen.iter().for_each(|one| turns[usize::from(one.1)] += 1);
+    tracing::info!(
+        mb = chosen.iter().map(|one| one.2).sum::<u64>() >> 20,
+        of_mb = asked >> 20,
+        motion = turns[0],
+        light = turns[1] + turns[2],
+        ten_bits = turns[3],
+        others = turns[4],
+        "alias pool: {} of {count} render targets have memory of their own (LARP_POOL_OWN)",
+        chosen.len()
+    );
+    chosen.into_iter().map(|one| one.0).collect()
+}
+
 fn exempt_by_shape(desc: &D3D12_RESOURCE_DESC) -> Option<Exempt> {
     let full_size = desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
         && desc.MipLevels <= 1
@@ -2020,11 +2115,16 @@ fn lay_out(
     let mut ones = Vec::new();
     let mut by_page: HashMap<[usize; 2], Vec<usize>> = HashMap::new();
     let mut pages_of: Vec<Vec<[usize; 2]>> = Vec::new();
+    let alone = drawn_alone(host, members, range, rr_enabled);
     for (&address, at) in members.range(range.0..range.1) {
         // Use the newest registration. Earlier layouts are still tied to
         // their original objects by Place::object.
         let Some(m) = at.last() else { continue };
         if m.exemption(&m.desc, rr_enabled).is_some() {
+            continue;
+        }
+        // (Without a place here it is created with memory of its own.)
+        if alone.contains(&address) {
             continue;
         }
         // One the title gave no pages has no memory of the pool's.
@@ -2862,6 +2962,78 @@ mod tiled_tests {
 
     fn pair_tiles(on: &[Vec<usize>], i: usize, j: usize) -> u32 {
         on.iter().filter(|there| there.contains(&i) && there.contains(&j)).count() as u32
+    }
+
+    #[test]
+    fn pictures_that_are_drawn_into_get_memory_of_their_own_in_turn() {
+        use windows::Win32::Graphics::{
+            Direct3D12::D3D12_RESOURCE_FLAGS, Dxgi::Common::DXGI_SAMPLE_DESC,
+        };
+        let picture = |format: i32, width: u64, height: u32, flags: D3D12_RESOURCE_FLAGS| {
+            D3D12_RESOURCE_DESC {
+                Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+                Width: width,
+                Height: height,
+                DepthOrArraySize: 1,
+                MipLevels: 1,
+                Format: DXGI_FORMAT(format),
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
+                Flags: flags,
+                ..Default::default()
+            }
+        };
+        let drawn =
+            D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        assert_eq!(turn_of(&picture(34, 1712, 960, drawn)), Some(0));
+        assert_eq!(turn_of(&picture(26, 1712, 960, drawn)), Some(1));
+        assert_eq!(turn_of(&picture(10, 1712, 960, drawn)), Some(2));
+        assert_eq!(turn_of(&picture(24, 1712, 960, drawn)), Some(3));
+        assert_eq!(turn_of(&picture(61, 1712, 960, drawn)), Some(4));
+        assert_eq!(
+            turn_of(&picture(34, 256, 128, drawn)),
+            None,
+            "too small to matter"
+        );
+        assert_eq!(
+            turn_of(&picture(
+                34,
+                1712,
+                960,
+                D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
+            )),
+            None,
+            "only programs write it"
+        );
+        assert_eq!(
+            turn_of(&D3D12_RESOURCE_DESC {
+                DepthOrArraySize: 6,
+                ..picture(10, 1712, 960, drawn)
+            }),
+            None
+        );
+        // By order, then by size; one that does not fit is skipped in favour of a smaller one
+        // behind it.
+        let all = vec![
+            (1, 2, 13),
+            (2, 0, 6),
+            (3, 1, 6),
+            (4, 2, 4),
+            (5, 0, 7),
+            (6, 4, 1),
+        ];
+        let of = |budget| {
+            that_fit(all.clone(), budget)
+                .into_iter()
+                .map(|one| one.0)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(of(0), Vec::<usize>::new());
+        assert_eq!(of(13), [5, 2]);
+        assert_eq!(of(24), [5, 2, 3, 4, 6]);
+        assert_eq!(of(37), [5, 2, 3, 1, 4, 6]);
     }
 
     #[test]
