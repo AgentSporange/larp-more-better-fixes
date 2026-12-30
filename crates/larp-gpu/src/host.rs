@@ -26541,6 +26541,7 @@ impl Host {
             Some(hwnd) => hwnd,
             None => window(width, height)?,
         };
+        self.hold_video_memory();
         self.log_video_memory("right before the swap chain is made");
         // SAFETY: plain object creation for our window.
         unsafe {
@@ -27319,6 +27320,33 @@ impl Host {
             [m.Budget, m.CurrentUsage, m.AvailableForReservation, m.CurrentReservation]
         };
         Some([all(&own), all(&shared)])
+    }
+
+    /// Reserves as much video memory as Windows offers, once (`LARP_CARD_RESERVE=1`; off by
+    /// default).
+    ///
+    /// When the programs of a PC ask for more video memory than there is, Windows moves some of it
+    /// to system memory, which the GPU then reads across PCIe. A reservation states what a program
+    /// cannot do without, and Windows takes it into account when it decides whose memory to move.
+    /// It raises no budget. The offer is about half of the card. (larp-more-better pull request 740
+    /// after clancy-larp 1.10, both GPL-3.0-or-later.)
+    fn hold_video_memory(&self) {
+        static ASKED: std::sync::Once = std::sync::Once::new();
+        if !std::env::var("LARP_CARD_RESERVE").is_ok_and(|v| v.trim() == "1") {
+            return;
+        }
+        ASKED.call_once(|| {
+        let Some(adapter) = self.adapter.as_ref() else { return };
+        let [Some([_, _, offered, _]), _] = self.video_memory_segments() else { return };
+        if offered == 0 {
+            return;
+        }
+        // SAFETY: a plain call on the live adapter, which keeps nothing of ours.
+        match unsafe { adapter.SetVideoMemoryReservation(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, offered) } {
+            Ok(()) => tracing::info!(mb = offered >> 20, "card memory: video memory reserved (LARP_CARD_RESERVE)"),
+            Err(error) => tracing::warn!(%error, "card memory: reservation refused; continuing without it (LARP_CARD_RESERVE)"),
+        }
+    });
     }
 
     /// Read each DXGI segment independently so an unavailable segment can be shown as such.
