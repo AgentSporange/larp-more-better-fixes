@@ -238,3 +238,4 @@ Every switch in this section is off by default. [docs/fixes-and-options.md](fixe
 | `LARP_QUEUE_PUT_YIELD` | `0`, `1` | `0` | A thread that waits for its slot in the title's queue pauses, yields and then sleeps instead of spinning. Aimed at stalls on processors with few cores. |
 | `LARP_CONSTANTS_RECOVER` | `<flips>` (recommended: `20`) | unset (never) | Draws read their constants from CPU memory again this many flips after the last unknown compute shader that could have written them. Restores the frame rate after explosions (#984). |
 | `LARP_PROCESS_PRIORITY` | `above` | unset (normal) | Runs the process one priority class above normal. A class set from outside is respected. |
+| `LARP_TARGETS_STAY` | `0`, `1` | `0` | Below 10 GiB of video memory: render targets, and heaps that can hold them, are evicted last. |

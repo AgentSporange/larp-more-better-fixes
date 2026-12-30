@@ -79,6 +79,52 @@ impl Priority {
     }
 }
 
+/// `LARP_TARGETS_STAY=1`: keeps render targets resident for longest on cards with less than 10 GiB,
+/// too (off by default).
+///
+/// By itself, Windows ranks render targets and unordered-access resources at `HIGH`, plus a step
+/// for every 10 MB, and everything else at `NORMAL`, including any heap that does not say what it
+/// is for (Microsoft's "Residency" page, "Default priority algorithm"). The tiers above would lower
+/// the former, so they stay off on small cards. But there the alias pool's one heap, which holds
+/// most of the frame's targets, ranks no higher than any streamed texture. With this switch, a
+/// resource that Windows ranks high keeps its priority, and a heap that can hold render targets
+/// gets that of a target of its size. A buffer heap keeps its plain tier: ranked by its size, a
+/// large one with stale data in it would stay longer than the targets. Streamed textures are never
+/// raised. After the fork of IfChan for cards with 6 GB, and Darner by TrustNo1 (commits 5cc16033,
+/// f53993eb and 76ce99da), as corrected in clancy-larp 2.2.0 (697510c). GPL-3.0-or-later.
+fn targets_stay() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = matches!(
+            std::env::var("LARP_TARGETS_STAY")
+                .ok()
+                .as_deref()
+                .map(str::trim),
+            Some("1" | "on")
+        );
+        if on {
+            tracing::info!("residency: render targets leave video memory last (LARP_TARGETS_STAY)");
+        }
+        on
+    })
+}
+
+/// The default priority of a render target of that size.
+const fn like_a_target(bytes: u64) -> D3D12_RESIDENCY_PRIORITY {
+    let steps = bytes / 10_000_000;
+    let steps = if steps > 0xFFFF { 0xFFFF } else { steps as i32 };
+    D3D12_RESIDENCY_PRIORITY(D3D12_RESIDENCY_PRIORITY_HIGH.0 | steps)
+}
+
+/// The priority of a heap of that size with the switch on.
+fn for_heap(priority: Priority, for_targets: bool, bytes: u64) -> D3D12_RESIDENCY_PRIORITY {
+    if priority == Priority::Critical && for_targets {
+        like_a_target(bytes)
+    } else {
+        priority.raw()
+    }
+}
+
 /// Applied residency priority calls by tier (`[Critical, Elevated, Low]`) plus failures.
 static COUNTS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
@@ -122,7 +168,7 @@ pub(crate) fn enabled() -> bool {
         Mode::Auto => crate::host::host_if_initialized().map_or(0, crate::host::Host::adapter_memory),
         Mode::On | Mode::Off => 0,
     };
-    let Some(on) = decide(*MODE, dedicated) else {
+    let Some(on) = decide(*MODE, dedicated).map(|on| on || *MODE == Mode::Auto && targets_stay()) else {
         return true;
     };
     *ON.get_or_init(|| {
@@ -165,8 +211,13 @@ pub(crate) fn set_resource(device: &ID3D12Device, resource: &ID3D12Resource, pri
     if !enabled() || !SUPPORTED.load(Ordering::Relaxed) {
         return;
     }
+    // SAFETY: a plain query on a live object.
+    let is_high = || for_texture_flags(unsafe { resource.GetDesc() }.Flags.0 as u32).is_some();
+    if priority != Priority::Low && targets_stay() && is_high() {
+        return;
+    }
     if let Ok(pageable) = resource.cast::<ID3D12Pageable>() {
-        set_pageable(device, &pageable, priority);
+        set_pageable(device, &pageable, priority, priority.raw());
     }
 }
 
@@ -176,12 +227,25 @@ pub(crate) fn set_heap(device: &ID3D12Device, heap: &ID3D12Heap, priority: Prior
     if !enabled() || !SUPPORTED.load(Ordering::Relaxed) {
         return;
     }
+    let raw = if targets_stay() {
+        // SAFETY: a plain query on a live object.
+        let desc = unsafe { heap.GetDesc() };
+        for_heap(
+            priority,
+            !desc.Flags.contains(
+                windows::Win32::Graphics::Direct3D12::D3D12_HEAP_FLAG_DENY_RT_DS_TEXTURES,
+            ),
+            desc.SizeInBytes,
+        )
+    } else {
+        priority.raw()
+    };
     if let Ok(pageable) = heap.cast::<ID3D12Pageable>() {
-        set_pageable(device, &pageable, priority);
+        set_pageable(device, &pageable, priority, raw);
     }
 }
 
-fn set_pageable(device: &ID3D12Device, pageable: &ID3D12Pageable, priority: Priority) {
+fn set_pageable(device: &ID3D12Device, pageable: &ID3D12Pageable, priority: Priority, raw: D3D12_RESIDENCY_PRIORITY) {
     let Ok(device1) = device.cast::<ID3D12Device1>() else {
         if SUPPORTED.swap(false, Ordering::Relaxed) {
             tracing::info!("residency: ID3D12Device1 unavailable; leaving default residency priorities");
@@ -189,7 +253,7 @@ fn set_pageable(device: &ID3D12Device, pageable: &ID3D12Pageable, priority: Prio
         return;
     };
     let objects = [Some(pageable.clone())];
-    let priorities = [priority.raw()];
+    let priorities = [raw];
     // SAFETY: `objects` and `priorities` are valid 1-element arrays backed by a live pageable.
     let result = unsafe { device1.SetResidencyPriority(1, objects.as_ptr(), priorities.as_ptr()) };
     match result {
@@ -712,6 +776,18 @@ pub(crate) fn counts() -> [u64; 4] {
         COUNTS[2].load(Ordering::Relaxed),
         COUNTS[3].load(Ordering::Relaxed),
     ]
+}
+
+#[cfg(test)]
+#[test]
+fn only_a_heap_for_targets_ranks_like_a_target_of_its_size() {
+    let high = D3D12_RESIDENCY_PRIORITY_HIGH.0 as u32;
+    let heap = |bytes| for_heap(Priority::Critical, true, bytes).0 as u32 - high;
+    assert_eq!([0, 9_999_999, 10_000_000, 658 << 20, u64::MAX].map(heap), [0, 0, 1, 68, 0xFFFF]);
+    for priority in [Priority::Critical, Priority::Elevated, Priority::Low] {
+        assert_eq!(for_heap(priority, false, 658 << 20), priority.raw());
+    }
+    assert_eq!(for_heap(Priority::Elevated, true, 658 << 20), Priority::Elevated.raw());
 }
 
 #[cfg(test)]
