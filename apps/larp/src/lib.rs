@@ -45,6 +45,7 @@ mod mods;
 mod node_locks;
 pub mod nvprofile;
 mod pc_binds;
+mod detail_points;
 mod phone_exposure;
 #[path = "native/pieces.rs"]
 mod pieces;

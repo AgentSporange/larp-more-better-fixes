@@ -521,6 +521,7 @@ pub fn run(
     crate::spawn_spot::start_route(image.base());
     crate::hooks::start_empty_wake_gate();
     crate::hooks::start_ready_wake_cap();
+    crate::detail_points::install(&rva_hash_hex, image.base());
     crate::worker_poll::start(image.base());
     crate::queue_yield::install(&rva_hash_hex, image.base());
     crate::audio_cmd_ring::start(image.base());
