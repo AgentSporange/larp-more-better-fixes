@@ -1927,6 +1927,55 @@ const BOUNDED: &[(&str, Bound)] = &[
     ("ff6fdf23ce0b9048", Bound::Screen), // SpatialFilter
 ];
 
+/// The shader whose direct and indirect dispatches can be held to the clamp's limits ([`capped`]):
+/// `ptfx_CS_PreRenderViewportSprite`, which draws an explosion's particles close to the view. Two
+/// device removals during explosions ended in it, once behind each kind of dispatch.
+const CAPPED: &str = "186de5778eb555c8";
+
+/// The most groups in one dispatch, as in the clamp (`GROUPS` in [`SOURCE`]); a larger one runs
+/// empty.
+const MOST_GROUPS: u64 = 1 << 20;
+
+/// Whether the dispatches of shader `hash` are held to the clamp's limits (`LARP_BURST_GUARD=1`; by
+/// default they run as the title issued them). (Octumbra's guard, GPL-3.0-or-later.)
+pub(crate) fn capped(hash: &str) -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    hash == CAPPED
+        && *ON.get_or_init(|| {
+            let on = std::env::var("LARP_BURST_GUARD").is_ok_and(|v| v.trim() == "1");
+            if on {
+                tracing::info!(
+                    "particles: dispatches of viewport sprites are clamped (LARP_BURST_GUARD)"
+                );
+            }
+            on
+        })
+}
+
+/// [`bound_split`] into one part, for a direct dispatch: at most [`PART`] groups per axis, and none
+/// at all above [`MOST_GROUPS`].
+pub(crate) fn cap_direct(groups: [u32; 3]) -> [u32; 3] {
+    let groups = groups.map(|n| n.min(PART));
+    // (Three axes of 16 bits each: the product fits.)
+    if groups.into_iter().map(u64::from).product::<u64>() > MOST_GROUPS {
+        [0; 3]
+    } else {
+        groups
+    }
+}
+
+#[test]
+fn a_direct_dispatch_is_capped_as_the_clamp_caps_a_record() {
+    for kept in [[1, 1, 1], [0, 1, 1], [PART, 1, 1], [1024, 1024, 1]] {
+        assert_eq!(cap_direct(kept), kept);
+    }
+    assert_eq!(cap_direct([PART + 1, 1, 1]), [PART, 1, 1]);
+    for runaway in [[u32::MAX; 3], [1 << 26, 17, 1], [1024, 1025, 1]] {
+        assert_eq!(cap_direct(runaway), [0; 3], "{runaway:?}");
+    }
+    assert!(OVER.iter().all(|(hash, _)| *hash != CAPPED));
+}
+
 /// Whether an indirect dispatch of program `hash` is executed as the title
 /// made it, and why: every program but those of [`OVER`].
 pub(crate) fn bounded(hash: &str) -> Option<Bound> {

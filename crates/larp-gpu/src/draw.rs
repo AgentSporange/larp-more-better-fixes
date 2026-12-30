@@ -8965,6 +8965,15 @@ impl State {
         }
         let asked = [x, y, z];
         let groups = if threads { groups_of(p, asked) } else { asked };
+        let burst = p
+            .stages
+            .first()
+            .is_some_and(|stage| crate::indirect::capped(&stage.shader.hash));
+        let groups = if burst {
+            crate::indirect::cap_direct(groups)
+        } else {
+            groups
+        };
         let ([x, y, z], clamped) = clamp_direct_dispatch(groups, p.group_base.is_some());
         if clamped {
             once!(
@@ -14563,6 +14572,21 @@ impl State {
             } else if let Some((_, n_parts)) = &parts {
                 ran_compute = true;
                 match indirect_bound_split(list, (&args.buffer, offset), *n_parts) {
+                    Some((buf, at)) => (Some(buf), at, stride),
+                    None => {
+                        why("not bounded (no clamp, or arguments not 4-byte aligned)");
+                        return dropped(Reason::ClampFailed);
+                    }
+                }
+            } else if kind == DISPATCH
+                && max == 1
+                && count.is_none()
+                && u64::from(stride) == crate::indirect::PART_BYTES
+                && p.stages.first().is_some_and(|stage| crate::indirect::capped(&stage.shader.hash))
+            {
+                // In one part: the record itself, within the limits.
+                ran_compute = true;
+                match indirect_bound_split(list, (&args.buffer, offset), 1) {
                     Some((buf, at)) => (Some(buf), at, stride),
                     None => {
                         why("not bounded (no clamp, or arguments not 4-byte aligned)");
