@@ -249,6 +249,8 @@ pub extern "win64" fn nvi_register_ped_hook_v1(
 }
 
 pub(crate) fn start_route(base: usize) {
+    larp_hle::crowds::init();
+    TITLE_BASE.store(base, Ordering::Release);
     crate::bench_route::init();
     if let Some(&(globals, _)) = WEATHER_GLOBALS.get() {
         crate::test_drive::init(globals);
@@ -275,6 +277,17 @@ unsafe fn is_script_call(ctx: *mut c_void) -> bool {
 }
 
 unsafe fn step_route(ctx: *mut c_void) {
+    if crate::crowds::active() && unsafe { is_script_call(ctx) } {
+        let base = TITLE_BASE.load(Ordering::Acquire);
+        if base != 0 {
+            crate::crowds::on_script_tick(
+                base,
+                WEATHER_GLOBALS
+                    .get()
+                    .map_or(0, |(g, base)| base + g.on_mission_flag),
+            );
+        }
+    }
     if warp::pending() && unsafe { is_script_call(ctx) } {
         unsafe { warp::step() };
     }

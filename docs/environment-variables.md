@@ -222,3 +222,5 @@ Every switch in this section is off by default. [docs/fixes-and-options.md](fixe
 | `LARP_TEST_RECORD` | `<file>` | unset | Records the camera path of a drive for `LARP_BENCH_ROUTE`. |
 | `LARP_TEST_PREVIEW` | `<seconds>` | unset | Replays the last part of the recorded path once the time of `LARP_DRIVE_HUD` is up. |
 | `LARP_TEST_ADVANCE` | `0`, `1` | `0` | With `LARP_BENCH_ROUTE`: presses Cross (A) at the title's first screen until the world is visible, for unattended flights. |
+| `LARP_TRAFFIC` | `0` .. `100` (percent) | `100` | Number of vehicles relative to the title's own. Missions keep their densities. Changed live from `F10` → **Traffic (%)**. |
+| `LARP_PEOPLE` | `0` .. `100` (percent) | `100` | The same for pedestrians. Changed live from `F10` → **People (%)**. |

@@ -16,6 +16,7 @@ mod constant_slab;
 mod constant_uploads;
 #[path = "native/copyback.rs"]
 mod copyback;
+mod crowds;
 mod direct;
 mod cpu_guard;
 #[path = "native/char_graph.rs"]
