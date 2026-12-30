@@ -698,6 +698,7 @@ pub(crate) fn title_camera() -> Option<Camera> {
 /// each generator's answer, and what frame generation starts with.
 pub fn prepare() -> Vec<String> {
     crate::hudless::update_wanted();
+    crate::fgcar::prepare();
     let mut lines = Vec::new();
     for generator in Generator::ALL {
         let _ = OFFERED[generator.index()].get_or_init(|| match generator {
@@ -4658,6 +4659,34 @@ fn present_frame(
                             right,
                             forward,
                             hudless: if bare_used { None } else { hudless },
+                        };
+                        // Corrected inputs for moving vehicles and their shadows (`crate::fgcar`).
+                        let ours = (context.library() == crate::ffx::Library::Amd)
+                            .then(|| {
+                                crate::fgcar::inputs(
+                                    list,
+                                    &crate::fgcar::Given {
+                                        depth: frame.depth,
+                                        vectors: frame.vectors,
+                                        picture: frame.hudless.unwrap_or(frame.picture),
+                                        render: inputs.render,
+                                        vectors_size: inputs.vectors_size,
+                                        vectors_scale: inputs.vectors_scale,
+                                        to_earlier: earlier
+                                            .as_ref()
+                                            .filter(|_| !reset && !inputs.vectors_jittered)
+                                            .map(|e| single(&view.clip_to_clip_of(e))),
+                                    },
+                                )
+                            })
+                            .flatten();
+                        let frame = match &ours {
+                            Some([depth, vectors]) => crate::fsrfg::Frame {
+                                depth,
+                                vectors,
+                                ..frame
+                            },
+                            None => frame,
                         };
                         failure = context.generate(list, &frame).err();
                         if let (false, None, Some(bare)) = (bare_used, &failure, bare) {

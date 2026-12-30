@@ -100,6 +100,7 @@ pub mod slfg;
 pub mod ffx;
 pub mod fsr;
 mod fsrfg;
+mod fgcar;
 pub mod xess;
 pub mod xefg;
 mod mvfg;

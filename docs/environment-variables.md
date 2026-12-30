@@ -242,3 +242,4 @@ Every switch in this section is off by default. [docs/fixes-and-options.md](fixe
 | `LARP_DEAD_ENDS` | `0`, `1` | `0` | Guards nine sites where the title crashes or hangs (build 1.0.2.1). |
 | `LARP_PICTURE_FAULTS` | `0`, `1` | `0` | Fixes flickering small objects near the player and black windows seen from under water (build 1.0.2.1). |
 | `LARP_FG_WAITS` | `0`, `1` | `0` | Frame generation waits for compute work that still writes the frame it reads. |
+| `LARP_FG_CAR` | `0`, `1` | `0` | FSR frame generation: corrected depth and motion vectors for moving vehicles and their shadows. Takes 27 MB of video memory at 1712x960. |
