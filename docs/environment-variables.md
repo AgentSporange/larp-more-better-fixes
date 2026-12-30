@@ -236,3 +236,4 @@ Every switch in this section is off by default. [docs/fixes-and-options.md](fixe
 | `LARP_LOCAL_RES` | `256` .. `1024`, in steps of 128 | unset (`512`) | Size of the lamps' shadow maps at Medium and High. Not tried in the title yet. |
 | `LARP_SMALLPOOL_SCALE` | `2` .. `64` (recommended: `4`) | unset (off) | Enlarges a pool of 16-byte elements that can run out after about an hour (#345). Capped at 1.6 times the title's size by its 16-bit indices. |
 | `LARP_QUEUE_PUT_YIELD` | `0`, `1` | `0` | A thread that waits for its slot in the title's queue pauses, yields and then sleeps instead of spinning. Aimed at stalls on processors with few cores. |
+| `LARP_CONSTANTS_RECOVER` | `<flips>` (recommended: `20`) | unset (never) | Draws read their constants from CPU memory again this many flips after the last unknown compute shader that could have written them. Restores the frame rate after explosions (#984). |

@@ -15,6 +15,7 @@ use crate::staging::{Made, Piece, Staging, Want};
 
 mod fastcopy;
 mod keep;
+mod recover;
 pub(crate) use keep::keep as keep_upload;
 
 /// Use shared helpers for large direct batches.
@@ -982,6 +983,7 @@ const FIRST_CONSTANT_SLAB: usize = 2;
 pub const CONSTANT_SLABS: usize = CPU_CONSTANT_POOLS - FIRST_CONSTANT_SLAB;
 static CPU_CONSTANTS: [OnceLock<(u64, u64)>; CPU_CONSTANT_POOLS] = [const { OnceLock::new() }; CPU_CONSTANT_POOLS];
 static CPU_CONSTANTS_DECERTIFIED: [AtomicBool; CPU_CONSTANT_POOLS] = [const { AtomicBool::new(false) }; CPU_CONSTANT_POOLS];
+static CPU_CONSTANTS_RECOVER: recover::Recover = recover::Recover::new();
 pub(crate) static CPU_CONSTANTS_MOVED: AtomicU64 = AtomicU64::new(0);
 pub(crate) static INLINE_BIND_WAITS: AtomicU64 = AtomicU64::new(0);
 static CERTIFIED_ALIAS_VIEWS: AtomicU64 = AtomicU64::new(0);
@@ -1062,6 +1064,7 @@ pub(crate) fn pool_decertified_mask() -> u8 {
 }
 
 fn decertify_cpu_constants(which: usize) {
+    CPU_CONSTANTS_RECOVER.gone(which);
     CPU_CONSTANTS_DECERTIFIED[which].store(true, Ordering::Relaxed);
 }
 
@@ -1197,7 +1200,7 @@ const AUDITED_ALIAS_PIPELINES: [&str; 27] = [
 
 impl StoreWriter<'_> {
     fn is_audited(&self) -> bool {
-        !self.can_store || AUDITED_ALIAS_PIPELINES.contains(&self.pipeline)
+        !self.can_store || AUDITED_ALIAS_PIPELINES.contains(&self.pipeline) || recover::known(self.pipeline)
     }
 }
 
@@ -1205,7 +1208,7 @@ impl ConstantStoreSite<'_> {
     fn is_audited(&self) -> bool {
         match self {
             Self::TableUav { writer, .. } => writer.is_audited(),
-            Self::RootUav { pipeline, .. } => AUDITED_ALIAS_PIPELINES.contains(pipeline),
+            Self::RootUav { pipeline, .. } => AUDITED_ALIAS_PIPELINES.contains(pipeline) || recover::known(pipeline),
             Self::ShadowWrite { writer } => writer.is_some_and(|writer| writer.is_audited()),
             Self::Directory => true,
         }
@@ -1281,9 +1284,14 @@ fn record_constant_store(site: ConstantStoreSite<'_>, va: u64, len: u64, pools: 
     if reach == (ConstantStoreReach::Alias { is_audited: true }) {
         CERTIFIED_ALIAS_VIEWS.fetch_add(1, Ordering::Relaxed);
     } else {
-        for slot in 0..CPU_CONSTANTS.len() {
-            if pools & (1 << slot) != 0 {
-                decertify_cpu_constants(slot);
+        let flips = recover::flips();
+        if alias && flips != 0 {
+            CPU_CONSTANTS_RECOVER.hold(pools, flips, &CPU_CONSTANTS_DECERTIFIED);
+        } else {
+            for slot in 0..CPU_CONSTANTS.len() {
+                if pools & (1 << slot) != 0 {
+                    decertify_cpu_constants(slot);
+                }
             }
         }
         let count = if alias { &CERTIFIED_ALIAS_UNAUDITED } else { &CERTIFIED_STORE_OVERLAPS };
@@ -1731,6 +1739,87 @@ mod cpu_constant_store_tests {
                 publish_transient_cpu_constants(base, 0x100);
                 assert!(!cpu_constants(va, 0x100));
             },
+        );
+    }
+
+    #[test]
+    fn with_the_switch_an_unaudited_alias_counts_only_for_a_while() {
+        let name = concat!(
+            module_path!(),
+            "::with_the_switch_an_unaudited_alias_counts_only_for_a_while"
+        );
+        crate::cardmem::isolated_gpu_test_env(
+            name,
+            None,
+            &[("LARP_CONSTANTS_RECOVER", Some("2"))],
+            || {
+                let [transient, material] = test_cpu_constant_pools(BASE);
+                let slab = BASE + 0x4000;
+                publish_constant_slab(0, slab, 0x800);
+                for site in both_routes(StoreWriter {
+                    pipeline: UNAUDITED,
+                    can_store: true,
+                }) {
+                    note_bounded_constant_store(site, BASE, 0x6000, true);
+                    assert!(cpu_constants(transient, 0x100), "no shader can write there");
+                    assert!(!cpu_constants(material, 0x100) && !cpu_constants(slab, 0x100));
+                    flipped();
+                    assert_eq!(pool_decertified_mask(), 0b110);
+                    flipped();
+                    assert_eq!(pool_decertified_mask(), 0);
+                }
+                assert_eq!(
+                    (certified_alias_unaudited(), certified_store_overlaps()),
+                    (2, 0)
+                );
+                note_bounded_constant_store(TABLE, material, 0x40, true);
+                (0..4).for_each(|_| flipped());
+                assert_eq!(
+                    pool_decertified_mask(),
+                    0b10,
+                    "a store that is known to hit a pool counts for good"
+                );
+            },
+        );
+    }
+
+    fn after_a_fire(name: &str, switch: Option<&str>, out: u8) {
+        const FIRE: &str = "[compute e99d19aac5b0bcb4]";
+        crate::cardmem::isolated_gpu_test_env(
+            name,
+            None,
+            &[("LARP_CONSTANTS_RECOVER", switch)],
+            || {
+                test_cpu_constant_pools(BASE);
+                for site in both_routes(StoreWriter {
+                    pipeline: FIRE,
+                    can_store: true,
+                }) {
+                    note_bounded_constant_store(site, BASE, 0x5000, true);
+                }
+                assert_eq!(pool_decertified_mask(), out);
+            },
+        );
+    }
+
+    #[test]
+    fn with_the_switch_a_fire_counts_as_known() {
+        after_a_fire(
+            concat!(module_path!(), "::with_the_switch_a_fire_counts_as_known"),
+            Some("2"),
+            0,
+        );
+    }
+
+    #[test]
+    fn without_the_switch_a_fire_counts_as_before() {
+        after_a_fire(
+            concat!(
+                module_path!(),
+                "::without_the_switch_a_fire_counts_as_before"
+            ),
+            None,
+            0b11,
         );
     }
 }
@@ -4822,6 +4911,7 @@ pub fn regions(named: &[Region]) {
 }
 
 pub fn flipped() {
+    recover::flip(&CPU_CONSTANTS_RECOVER, &CPU_CONSTANTS_DECERTIFIED);
     #[cfg(feature = "diagnostics")]
     crate::passrec::flip();
     #[cfg(feature = "diagnostics")]
