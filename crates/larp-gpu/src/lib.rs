@@ -225,6 +225,7 @@ mod texture;
 mod titleviews;
 pub mod planes;
 mod stall;
+mod bgwork;
 pub mod streamed;
 pub mod tablefill;
 mod vmcalls;

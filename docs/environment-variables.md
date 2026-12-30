@@ -271,3 +271,4 @@ Every switch in this section is off by default. [docs/fixes-and-options.md](fixe
 | `LARP_FG_BESIDE` | `0`, `1` | `0` | FSR frame generation on a compute queue of its own. Needs LMB's present queue. Not tried in the title yet. |
 | `LARP_CARD_TABLE` | `0`, `1` | `0` | With `LARP_CARD_TIMES=1`: logs every row of the GPU time table instead of the heaviest forty. Not tried in the title yet. |
 | `LARP_POOL_OWN` | `<MB>` (up to 4096; e.g. `160`) | `0` | Render targets get committed memory up to this size instead of a place in the alias pool. Not tried in the title yet. |
+| `LARP_DRIVER_TUNING` | `0`, `1` | `0` | With `LARP_D3D_BG_WORK=1` and Windows' Developer Mode on: the driver measures running shaders and applies the result every 45 seconds. A session with it can be slower. Not tried in the title yet. |
