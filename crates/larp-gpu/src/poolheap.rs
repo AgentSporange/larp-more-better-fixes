@@ -149,6 +149,8 @@ struct Layout {
     own_bytes: u64,
     lifetimes: Vec<HeapLifetime>,
     tenants: Arc<Tenants>,
+    /// The last submission that had started when the title released a member.
+    let_go: u64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -408,6 +410,9 @@ struct Replaced {
     due: u64,
     heap_bytes: u64,
     lifetimes: Vec<HeapLifetime>,
+    /// Set once the title has released every member placed in its heaps, to the last submission
+    /// started by then. Once that has completed, the next layout can take them ([`take_heap`]).
+    let_go: Option<u64>,
 }
 
 /// A replaced layout's end here ([`State::ended`], [`State::looked`]).
@@ -469,6 +474,7 @@ impl State {
         for layout in &mut self.layouts {
             if layout.places.get(&address).is_some_and(|p| p.object == object) {
                 layout.places.remove(&address);
+                layout.let_go = crate::host::started();
             }
         }
     }
@@ -496,6 +502,7 @@ impl State {
         for l in self.layouts.extract_if(.., |l| l.placement < placement || !live.contains(&l.range)) {
             self.replaced.push(Replaced {
                 placement: l.placement, heaps: l.heaps, slots: 0, looks: 0, due: 0, heap_bytes: l.heap_bytes, lifetimes: l.lifetimes,
+                let_go: l.places.is_empty().then_some(l.let_go),
             });
         }
     }
@@ -831,13 +838,86 @@ mod replaced_tests {
     fn laid_out(layouts: &[((usize, usize), u64)]) -> State {
         let layout = |&(range, placement): &_| Layout {
             range, placement, heaps: Vec::new(), places: HashMap::new(), heap_bytes: 0, own_bytes: 0, lifetimes: Vec::new(),
-            tenants: Arc::new(Tenants::new(Vec::new(), |_| false)),
+            tenants: Arc::new(Tenants::new(Vec::new(), |_| false)), let_go: 0,
         };
         State { layouts: layouts.iter().map(layout).collect(), ..Default::default() }
     }
 
     fn placements(s: &State) -> (Vec<u64>, Vec<u64>) {
         (s.layouts.iter().map(|l| l.placement).collect(), s.replaced.iter().map(|r| r.placement).collect())
+    }
+
+    /// Which heap can serve the next layout: same kind, at least as large, and not much larger.
+    #[test]
+    fn a_heap_serves_a_layout_a_little_smaller() {
+        let heap = |mb: u64| D3D12_HEAP_DESC {
+            SizeInBytes: mb << 20,
+            Properties: D3D12_HEAP_PROPERTIES {
+                Type: D3D12_HEAP_TYPE_DEFAULT,
+                ..Default::default()
+            },
+            Alignment: PAGE as u64,
+            Flags: D3D12_HEAP_FLAG_NONE,
+        };
+        let has = heap(1000);
+        for (mb, expected) in [
+            (1000, true),
+            (999, true),
+            (800, true),
+            (799, false),
+            (1001, false),
+        ] {
+            assert_eq!(serves(&has, &heap(mb)), expected, "{mb} MB");
+        }
+        assert!(!serves(
+            &has,
+            &D3D12_HEAP_DESC {
+                Alignment: 4 << 20,
+                ..heap(1000)
+            }
+        ));
+        assert!(serves(
+            &D3D12_HEAP_DESC {
+                Alignment: 4 << 20,
+                ..has
+            },
+            &heap(1000)
+        ));
+        assert!(!serves(
+            &has,
+            &D3D12_HEAP_DESC {
+                Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS,
+                ..heap(1000)
+            }
+        ));
+    }
+
+    /// The heaps of a replaced layout can only be taken once the title has released every member: a
+    /// live member keeps them.
+    #[test]
+    fn a_layout_with_a_member_left_is_not_let_go() {
+        let desc = buffer_desc(PAGE as u64);
+        let place = |object| Place {
+            object,
+            heap: 0,
+            offset: 0,
+            desc,
+            tiles: None,
+            seat: 0,
+        };
+        let mut s = laid_out(&[(POOL, 1)]);
+        s.layouts[0]
+            .places
+            .extend([(POOL.0, place(1)), (POOL.0 + PAGE, place(2))]);
+        s.unregister(POOL.0, 1);
+        s.replace(2, &[POOL]);
+        assert_eq!(s.replaced[0].let_go, None);
+
+        let mut s = laid_out(&[(POOL, 1)]);
+        s.layouts[0].places.insert(POOL.0, place(1));
+        s.unregister(POOL.0, 1);
+        s.replace(2, &[POOL]);
+        assert!(s.replaced[0].let_go.is_some());
     }
 
     /// The same range placed again replaces the layout it had; a thread
@@ -1349,7 +1429,8 @@ fn place(
             }
             return None;
         }
-        match lay_out(&s.members, range, placement, s.shared_bytes()) {
+        let already_shared = s.shared_bytes();
+        match lay_out(&s.members, &mut s.replaced, range, placement, already_shared) {
             Ok(layout) => {
                 if placement != crate::regions::pool_placements() {
                     return None;
@@ -1802,10 +1883,81 @@ fn kind(desc: &D3D12_RESOURCE_DESC) -> usize {
     }
 }
 
+/// Whether the next layout reuses a heap that the title has released (`LARP_POOL_REUSE=1`; by
+/// default LMB creates a new heap beside the old one, which stays until nothing references it any
+/// more).
+///
+/// A change of settings lays the pool out anew. A second heap of some 700 MB does not fit beside
+/// the first on an 8 GB card: Windows then places it in system memory and leaves it there when the
+/// old one goes. The title stays at 3 to 5 FPS until it is restarted. (larp-more-better pull
+/// request 854 by relaymlg, GPL-3.0-or-later.)
+fn reuses_heaps() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("LARP_POOL_REUSE").is_ok_and(|v| v.trim() == "1");
+        if on {
+            tracing::info!(
+                "alias pool: a new layout reuses a released heap where it fits (LARP_POOL_REUSE)"
+            );
+        }
+        on
+    })
+}
+
+/// Whether heap `has` of a replaced layout can serve where one like `asked` is wanted: not if more
+/// than a fifth of it would stay unused.
+fn serves(has: &D3D12_HEAP_DESC, asked: &D3D12_HEAP_DESC) -> bool {
+    has.Flags == asked.Flags
+        && has.Properties.Type == asked.Properties.Type
+        && has.Alignment >= asked.Alignment
+        && has.SizeInBytes >= asked.SizeInBytes
+        && has.SizeInBytes - asked.SizeInBytes <= has.SizeInBytes / 5
+}
+
+/// Finds a heap for `asked` among the `replaced` layouts, with its lifetime: one that the title has
+/// released, once every submission that could have used it is `finished`. View slots and lists that
+/// are not reset yet may still name its old contents, but none of that is used again.
+fn take_heap(
+    replaced: &mut Vec<Replaced>,
+    asked: &D3D12_HEAP_DESC,
+    finished: u64,
+) -> Option<(ID3D12Heap, HeapLifetime)> {
+    if !reuses_heaps() {
+        return None;
+    }
+    let (r, h) = replaced.iter().enumerate().find_map(|(r, layout)| {
+        let free = layout.let_go.is_some_and(|at| at <= finished)
+            && layout.lifetimes.len() == layout.heaps.len();
+        // SAFETY: a plain query on a live object.
+        let h = layout
+            .heaps
+            .iter()
+            .position(|heap| serves(&unsafe { heap.GetDesc() }, asked))?;
+        free.then_some((r, h))
+    })?;
+    let layout = &mut replaced[r];
+    let taken = (layout.heaps.swap_remove(h), layout.lifetimes.swap_remove(h));
+    layout.heap_bytes -= taken.1.bytes;
+    tracing::info!(
+        placement = layout.placement,
+        mb = taken.1.bytes >> 20,
+        asked_mb = asked.SizeInBytes >> 20,
+        "alias pool: the new layout reuses a heap of a replaced one"
+    );
+    if layout.heaps.is_empty() {
+        replaced.remove(r);
+    }
+    Some(taken)
+}
+
 /// The layout of reservation `range`, the pool's `placement`th, for
 /// `members` (module comment).
 fn lay_out(
-    members: &BTreeMap<usize, Vec<Member>>, range: (usize, usize), placement: u64, already_shared: u64,
+    members: &BTreeMap<usize, Vec<Member>>,
+    replaced: &mut Vec<Replaced>,
+    range: (usize, usize),
+    placement: u64,
+    already_shared: u64,
 ) -> Result<Layout, Why> {
     let host = crate::host::host().ok_or(Why::NoHeap)?;
     let pages = crate::regions::pool_pages(range.0, range.1).ok_or(Why::Busy)?;
@@ -2025,6 +2177,12 @@ fn lay_out(
             Alignment: alignment,
             Flags: flags[n],
         };
+        if let Some((heap, lifetime)) = take_heap(replaced, &desc, crate::host::finished()) {
+            held += lifetime.bytes;
+            lifetimes.push(lifetime);
+            heaps.push(heap);
+            continue;
+        }
         let made = crate::cardmem::commit::retry_d3d12_oom("alias pool heap", desc.SizeInBytes, || {
             let mut heap: Option<ID3D12Heap> = None;
             // SAFETY: plain creation.
@@ -2102,7 +2260,17 @@ fn lay_out(
             desc: o.member.desc, tiles, seat: i,
         }))
         .collect();
-    Ok(Layout { range, placement, heaps, places, heap_bytes: held, own_bytes: own, lifetimes, tenants })
+    Ok(Layout {
+        range,
+        placement,
+        heaps,
+        places,
+        heap_bytes: held,
+        own_bytes: own,
+        lifetimes,
+        tenants,
+        let_go: 0,
+    })
 }
 
 /// Evaluates one deterministic placement `(order, max_overlap_fit)` for

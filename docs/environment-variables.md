@@ -263,3 +263,4 @@ Every switch in this section is off by default. [docs/fixes-and-options.md](fixe
 | `LARP_SUN_TILES` | `0`, `1` | `0` | Shader fix: no dark 16x16 squares in sunlight. |
 | `LARP_RAY_PEOPLE` | `0`, `1` | `0` | Shader fix: complete skin layers in ray-traced reflections. |
 | `LARP_ROAD_NORMALS` | `0`, `1` | `0` | Shader fix: no dark specks on roads in headlights. |
+| `LARP_POOL_REUSE` | `0`, `1` | `0` | After a settings change, a new alias pool layout takes a heap that the title has released, if it fits. |
