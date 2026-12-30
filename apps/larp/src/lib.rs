@@ -19,6 +19,7 @@ mod copyback;
 mod crowds;
 mod direct;
 mod cpu_guard;
+mod dead_ends;
 #[path = "native/char_graph.rs"]
 mod char_graph;
 #[path = "native/heap_events.rs"]

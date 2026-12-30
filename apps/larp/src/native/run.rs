@@ -532,6 +532,7 @@ pub fn run(
     crate::frustum::install(&rva_hash_hex, image.base());
     crate::hooks::drive_display(&rva_hash_hex, image.base());
     crate::loading_guard::install(image.base());
+    crate::dead_ends::install(&rva_hash_hex, image.base());
     observe_frames(trace_jobs);
     larp_hle::modules::lifecycle::log_at_exit(larp_hle::hal_bridge::log_exit_summary);
     larp_hle::modules::lifecycle::log_at_exit(crate::subrender::log_a2_first_exit_summary);

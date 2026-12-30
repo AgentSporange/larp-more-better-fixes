@@ -239,3 +239,4 @@ Every switch in this section is off by default. [docs/fixes-and-options.md](fixe
 | `LARP_CONSTANTS_RECOVER` | `<flips>` (recommended: `20`) | unset (never) | Draws read their constants from CPU memory again this many flips after the last unknown compute shader that could have written them. Restores the frame rate after explosions (#984). |
 | `LARP_PROCESS_PRIORITY` | `above` | unset (normal) | Runs the process one priority class above normal. A class set from outside is respected. |
 | `LARP_TARGETS_STAY` | `0`, `1` | `0` | Below 10 GiB of video memory: render targets, and heaps that can hold them, are evicted last. |
+| `LARP_DEAD_ENDS` | `0`, `1` | `0` | Guards nine sites where the title crashes or hangs (build 1.0.2.1). |
