@@ -47,6 +47,10 @@ fn own_number(id: SettingId) -> Option<u32> {
         SettingId::SpeedometerSize => larp_gpu::drive::size(),
         SettingId::SpeedometerUnit => u32::from(larp_gpu::drive::kmh()),
         SettingId::HudShows => u32::from(larp_gpu::drive::shows()),
+        SettingId::Traffic => crate::crowds::traffic(),
+        SettingId::People => crate::crowds::people(),
+        SettingId::CsmLambda => crate::shadows::lambda_percent(),
+        SettingId::LocalBubbleScale => crate::shadows::lamps_percent(),
         _ => return None,
     })
 }
@@ -59,6 +63,22 @@ fn own_variable(id: SettingId) -> Option<(&'static str, &'static [&'static str])
         SettingId::SpeedometerSize => ("LARP_SPEEDOMETER_SIZE", &[]),
         SettingId::SpeedometerUnit => ("LARP_SPEEDOMETER_UNIT", &["mph", "kmh"]),
         SettingId::HudShows => ("LARP_HUD_SHOWS", &["all", "vram", "fps"]),
+        SettingId::Traffic => ("LARP_TRAFFIC", &[]),
+        SettingId::People => ("LARP_PEOPLE", &[]),
+        SettingId::CsmLambda => (
+            "LARP_CSM_LAMBDA",
+            &[
+                "off", "0.95", "0.90", "0.86", "0.82", "0.78", "0.74", "0.70", "0.65", "0.60",
+                "0.55", "0.50",
+            ],
+        ),
+        SettingId::LocalBubbleScale => (
+            "LARP_LOCAL_BUBBLE_SCALE",
+            &[
+                "off", "1.25", "1.50", "1.75", "2.00", "2.25", "2.50", "2.75", "3.00", "3.50",
+                "4.00", "4.50", "5.00", "5.50", "6.00",
+            ],
+        ),
         _ => return None,
     })
 }
@@ -66,13 +86,30 @@ fn own_variable(id: SettingId) -> Option<(&'static str, &'static [&'static str])
 /// The option closest to `now`.
 fn nearest(values: &[&str], now: u32) -> Option<u16> {
     let off = |v: &str| v.parse::<u32>().map_or(u32::MAX, |v| v.abs_diff(now));
-    values.iter().enumerate().min_by_key(|(_, v)| off(v)).map(|(i, _)| i as u16)
+    values
+        .iter()
+        .enumerate()
+        .min_by_key(|(_, v)| off(v))
+        .map(|(i, _)| i as u16)
 }
 
 const SPEEDOMETER_STEPS: [&str; 3] = ["0", "1", "2"];
 const SPEEDOMETERSIZE_STEPS: [&str; 8] = ["60", "80", "100", "120", "140", "160", "180", "200"];
 const SPEEDOMETERUNIT_STEPS: [&str; 2] = ["0", "1"];
 const HUDSHOWS_STEPS: [&str; 3] = ["0", "1", "2"];
+const TRAFFIC_STEPS: [&str; 11] = [
+    "100", "90", "80", "70", "60", "50", "40", "30", "20", "10", "0",
+];
+const PEOPLE_STEPS: [&str; 11] = [
+    "100", "90", "80", "70", "60", "50", "40", "30", "20", "10", "0",
+];
+const CSMLAMBDA_STEPS: [&str; 12] = [
+    "0", "95", "90", "86", "82", "78", "74", "70", "65", "60", "55", "50",
+];
+const LOCALBUBBLESCALE_STEPS: [&str; 15] = [
+    "0", "125", "150", "175", "200", "225", "250", "275", "300", "350", "400", "450", "500", "550",
+    "600",
+];
 const UPSCALER: &str = "upscaler";
 const PAD_CHORD: &str = "overlay_pad_chord";
 const DLSS_PRESET: &str = "dlss_preset";
@@ -220,6 +257,18 @@ fn link(id: SettingId) -> Link {
         },
         SettingId::HudShows => Link::Kept {
             key: "larp_hud_shows", var: None, values: &HUDSHOWS_STEPS, takes: Takes::Now,
+        },
+        SettingId::Traffic => Link::Kept {
+            key: "larp_traffic", var: None, values: &TRAFFIC_STEPS, takes: Takes::Now,
+        },
+        SettingId::People => Link::Kept {
+            key: "larp_people", var: None, values: &PEOPLE_STEPS, takes: Takes::Now,
+        },
+        SettingId::CsmLambda => Link::Kept {
+            key: "larp_csm_lambda", var: None, values: &CSMLAMBDA_STEPS, takes: Takes::Now,
+        },
+        SettingId::LocalBubbleScale => Link::Kept {
+            key: "larp_local_bubble_scale", var: None, values: &LOCALBUBBLESCALE_STEPS, takes: Takes::Now,
         },
         SettingId::SharpenMode => Link::Kept {
             key: "sharpen_mode", var: Some("LARP_SHARPEN_MODE"), values: &SHARPEN_MODES, takes: Takes::Now,
@@ -1263,6 +1312,10 @@ pub(super) fn apply(s: &mut State, id: SettingId, v: u16) -> Result<Takes, HostE
                 SettingId::SpeedometerSize => larp_gpu::drive::set_size(kept.parse().map_err(|_| HostError::Rejected)?),
                 SettingId::SpeedometerUnit => larp_gpu::drive::set_kmh(*kept == "1"),
                 SettingId::HudShows => larp_gpu::drive::set_shows(kept.parse().map_err(|_| HostError::Rejected)?),
+                SettingId::Traffic => crate::crowds::set_traffic(kept.parse().map_err(|_| HostError::Rejected)?),
+                SettingId::People => crate::crowds::set_people(kept.parse().map_err(|_| HostError::Rejected)?),
+                SettingId::CsmLambda => crate::shadows::set_lambda_percent(kept.parse().map_err(|_| HostError::Rejected)?),
+                SettingId::LocalBubbleScale => crate::shadows::set_lamps_percent(kept.parse().map_err(|_| HostError::Rejected)?),
                 SettingId::SharpenMode => {
                     larp_gpu::sharpen::set_mode(sharpen_mode(v).ok_or(HostError::Rejected)?)
                 }

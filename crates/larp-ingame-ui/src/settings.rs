@@ -294,9 +294,13 @@ pub enum SettingId {
     SpeedometerSize,
     SpeedometerUnit,
     HudShows,
+    Traffic,
+    People,
+    CsmLambda,
+    LocalBubbleScale,
 }
 
-pub const SETTING_COUNT: usize = 211;
+pub const SETTING_COUNT: usize = 215;
 
 impl SettingId {
     pub const ALL: [SettingId; SETTING_COUNT] = [
@@ -511,6 +515,10 @@ impl SettingId {
         SettingId::SpeedometerSize,
         SettingId::SpeedometerUnit,
         SettingId::HudShows,
+        SettingId::Traffic,
+        SettingId::People,
+        SettingId::CsmLambda,
+        SettingId::LocalBubbleScale,
     ];
 
     pub const fn index(self) -> usize {
@@ -3128,6 +3136,62 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         blurb: [
             "What the compact performance overlay shows. F9 toggles it.",
             "The speedometer has its own rows. Applies live.",
+        ],
+    },
+    SettingSpec {
+        id: SettingId::Traffic,
+        label: "Traffic (%)",
+        home: Tab::Graphics,
+        advanced: false,
+        when: When::Now,
+        control: Control::Slider,
+        options: &["100", "90", "80", "70", "60", "50", "40", "30", "20", "10", "0"],
+        default: 0,
+        blurb: [
+            "Number of vehicles in the streets. 100 is the game's default.",
+            "Fewer reduce CPU load. Takes about a minute to show. Live.",
+        ],
+    },
+    SettingSpec {
+        id: SettingId::People,
+        label: "People (%)",
+        home: Tab::Graphics,
+        advanced: false,
+        when: When::Now,
+        control: Control::Slider,
+        options: &["100", "90", "80", "70", "60", "50", "40", "30", "20", "10", "0"],
+        default: 0,
+        blurb: [
+            "Number of people in the streets. 100 is the game's default.",
+            "Fewer reduce CPU load. Takes about a minute to show. Live.",
+        ],
+    },
+    SettingSpec {
+        id: SettingId::CsmLambda,
+        label: "Sharp Sun Shadows Reach Further",
+        home: Tab::Graphics,
+        advanced: false,
+        when: When::Now,
+        control: Control::Slider,
+        options: &["Off", "0.95", "0.90", "0.86", "0.82", "0.78", "0.74", "0.70", "0.65", "0.60", "0.55", "0.50"],
+        default: 0,
+        blurb: [
+            "Lower values extend the sharp range. 0.78 is a good start.",
+            "Applies live if it was on when the game started.",
+        ],
+    },
+    SettingSpec {
+        id: SettingId::LocalBubbleScale,
+        label: "Sharp Lamp Shadows Reach Further",
+        home: Tab::Graphics,
+        advanced: false,
+        when: When::Now,
+        control: Control::Slider,
+        options: &["Off", "1.25", "1.50", "1.75", "2.00", "2.25", "2.50", "2.75", "3.00", "3.50", "4.00", "4.50", "5.00", "5.50", "6.00"],
+        default: 0,
+        blurb: [
+            "Scales the range in which lamps keep their sharpest shadows.",
+            "Applies live if it was on when the game started.",
         ],
     },
 ];

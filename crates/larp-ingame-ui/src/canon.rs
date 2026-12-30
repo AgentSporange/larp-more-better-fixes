@@ -191,7 +191,7 @@ mod tests {
     use crate::settings::{PRESET_CHOICES, Rows, SettingId, Tab, When};
 
     const NOT_A_ROW_OF_ITS_OWN: [(&str, &str); 0] = [];
-    const ROWS_OUTSIDE_LMB_CANON: [SettingId; 9] = [
+    const ROWS_OUTSIDE_LMB_CANON: [SettingId; 13] = [
         SettingId::LookSensitivity,
         SettingId::InvertY,
         SettingId::WheelInvert,
@@ -201,6 +201,10 @@ mod tests {
         SettingId::SpeedometerSize,
         SettingId::SpeedometerUnit,
         SettingId::HudShows,
+        SettingId::Traffic,
+        SettingId::People,
+        SettingId::CsmLambda,
+        SettingId::LocalBubbleScale,
     ];
 
     fn takes(when: Core) -> When {
