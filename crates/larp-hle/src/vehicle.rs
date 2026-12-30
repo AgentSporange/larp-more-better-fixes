@@ -368,6 +368,19 @@ fn in_play(base: usize) -> bool {
     }
 }
 
+/// The player state for the speedometer and the clock of a benchmark drive (`larp_gpu::drive`).
+/// `None` where the build is not known.
+pub fn rider() -> larp_gpu::drive::Rider {
+    let base = BASE.load(Ordering::Acquire);
+    if base == 0 {
+        return larp_gpu::drive::Rider::default();
+    }
+    // SAFETY: a global of the 1.0.2.1 image, the only one `BASE` is set for.
+    let there = unsafe { ((base + LOCAL_PLAYER) as *const u64).read_unaligned() } != 0;
+    let seated = matches!(seat(), Seat::Driver | Seat::AircraftPilot);
+    larp_gpu::drive::Rider { there, playing: in_play(base), seated }
+}
+
 /// Where the local player sits: none on foot, out of play, or when neither
 /// feature is on.
 pub fn seat() -> Seat {

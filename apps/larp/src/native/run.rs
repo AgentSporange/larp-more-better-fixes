@@ -526,6 +526,7 @@ pub fn run(
     crate::pc_binds::install(&rva_hash_hex, image.base());
     crate::phone_exposure::install(&rva_hash_hex, image.base());
     crate::frustum::install(&rva_hash_hex, image.base());
+    crate::hooks::drive_display(&rva_hash_hex, image.base());
     crate::loading_guard::install(image.base());
     observe_frames(trace_jobs);
     larp_hle::modules::lifecycle::log_at_exit(larp_hle::hal_bridge::log_exit_summary);

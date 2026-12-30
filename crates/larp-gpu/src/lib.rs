@@ -79,6 +79,7 @@ pub mod bvh;
 pub use crate::upscaler::control as dlss;
 pub mod upscaler;
 pub mod dlssfg;
+pub mod drive;
 mod present_queue;
 mod gbuffer;
 mod probes;

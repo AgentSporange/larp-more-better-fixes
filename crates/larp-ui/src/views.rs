@@ -337,6 +337,22 @@ impl<'a> Painter<'a> {
         tabular: bool,
     ) -> f32 {
         let px = self.text_px(token);
+        self.write(s, x, baseline, weight(token), px, color, tabular)
+    }
+
+    /// Text in the speedometer's font (`text::DIAL`) with tabular digits.
+    pub fn dial_text(&mut self, s: &str, x: f32, baseline: f32, size: f32, color: Rgba) -> f32 {
+        let px = (size * self.s).round().max(1.0);
+        self.write(s, x, baseline, Weight::Dial, px, color, true)
+    }
+
+    pub fn dial_measure(&mut self, s: &str, size: f32) -> f32 {
+        let px = (size * self.s).round().max(1.0);
+        self.text.measure(s, Weight::Dial, px, true) / self.s
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn write(&mut self, s: &str, x: f32, baseline: f32, weight: Weight, px: f32, color: Rgba, tabular: bool) -> f32 {
         let clip = self.clip();
         let (ox, oy) = (self.tx(x).round(), self.ty(baseline).round());
         let opacity = self.opacity;
@@ -344,7 +360,7 @@ impl<'a> Painter<'a> {
         let mut error = None;
         let width = self
             .text
-            .layout(s, weight(token), px, tabular, ox, oy, |g| {
+            .layout(s, weight, px, tabular, ox, oy, |g| {
                 let w = (g.uv[2] - g.uv[0]) as f32;
                 let h = (g.uv[3] - g.uv[1]) as f32;
                 let mut quad = q(

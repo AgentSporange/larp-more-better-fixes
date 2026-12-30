@@ -15,6 +15,7 @@ use crate::prewarm::{self, PrewarmLook, PrewarmView};
 use crate::restart::PendingSet;
 use crate::settings::{Control, IdSet, Rows, SETTING_COUNT, SettingId, Settings, Tab, When, row_disabled_reason, value};
 use crate::shell::{UndoRecord, ViewMode, node};
+use crate::speedo;
 use crate::telemetry::{
     FgHealth, PerfStats, PerfStatus, SPARK_FRAMES, base_and_output_fps, base_and_output_low1_fps,
 };
@@ -184,6 +185,7 @@ pub struct View {
     pub ach_toast: Option<AchievementNotice>,
     pub ach_toast_level: f32,
     pub footer_slot_base: usize,
+    pub gauge: Option<speedo::Gauge>,
 }
 
 impl View {
@@ -241,9 +243,18 @@ pub fn overlay_with_achievements(
             sheet(p, v, achievements);
         }
     }
-    if v.hud_vis > VISIBLE {
+    if v.hud_vis > VISIBLE || v.gauge.is_some() {
         p.begin_slot(SLOT_CORNER);
-        hud(p, v);
+        if v.hud_vis > VISIBLE {
+            hud(p, v);
+        }
+        if let Some(g) = &v.gauge {
+            let corner = v.status.hud_corner;
+            let under = hud_footprint(p, v)
+                .filter(|_| corner.is_bottom() && corner.is_right())
+                .map_or(0.0, |r| r.h);
+            speedo::paint(p, g, fw - v.sheet_visible_w(fw), p.full_h() - under);
+        }
     }
     let has_ach_toast = v.ach_toast.is_some() && v.ach_toast_level > VISIBLE;
     if v.hint > VISIBLE || v.notice > VISIBLE || has_ach_toast || banner.is_some() {
@@ -1142,6 +1153,32 @@ pub fn rate_line_with_status(stats: &PerfStats, status: &PerfStatus) -> Line<96>
     line
 }
 
+/// The compact line as set in F10: everything, the frame rate with the video memory, or the frame
+/// rate alone. The detailed display always shows everything.
+fn compact_line(v: &View) -> Line<96> {
+    let whole = rate_line_with_status(&v.stats, &v.status);
+    let shows = v.settings.get(SettingId::HudShows);
+    if shows == 0 || v.hud_morph > 0.5 {
+        return whole;
+    }
+    let mut parts = whole.as_str().split(" | ");
+    let rate = parts.next().unwrap_or("");
+    match parts.find(|part| part.starts_with("VRAM ")).filter(|_| shows == 1) {
+        Some(memory) => Line::format(format_args!("{rate} | {memory}")),
+        None => Line::format(format_args!("{rate}")),
+    }
+}
+
+/// Amber once video memory runs low, red when it is almost full. `None` otherwise.
+fn memory_ink(status: &PerfStatus) -> Option<Rgba> {
+    let full = status.vram_used_gb / status.vram_total_gb;
+    match full {
+        f if !f.is_finite() || f < 0.88 => None,
+        f if f < 0.96 => Some(vd::STATUS_WARNING),
+        _ => Some(vd::STATUS_DANGER_TEXT),
+    }
+}
+
 fn rate_line(stats: &PerfStats) -> Line<40> {
     if stats.samples == 0 {
         Line::format(format_args!("-- FPS · -- ms"))
@@ -1675,7 +1712,7 @@ fn hud_footprint(p: &mut Painter, v: &View) -> Option<Rect> {
     if is_classic_hud(v) {
         return Some(classic_hud_footprint(p, v));
     }
-    let rate = rate_line_with_status(&v.stats, &v.status);
+    let rate = compact_line(v);
     let specs = hud_specs_line(&v.status);
     let (details, len) = hud_details(v);
     Some(hud_layout(p, v, rate.as_str(), specs, &details[..len]))
@@ -1686,7 +1723,7 @@ fn hud(p: &mut Painter, v: &View) {
         classic_hud(p, v);
         return;
     }
-    let rate = rate_line_with_status(&v.stats, &v.status);
+    let rate = compact_line(v);
     let specs = hud_specs_line(&v.status);
     let (details, len) = hud_details(v);
     let details = &details[..len];
@@ -1696,7 +1733,38 @@ fn hud(p: &mut Painter, v: &View) {
     p.border(r, vd::BORDER_CONTROL, 1.0, HUD_RADIUS, None);
     p.push_clip(r);
     let baseline = r.y + 17.0;
-    p.text(rate.as_str(), r.x + 10.0, baseline, ty::CAPTION, WHITE, true);
+    let memory = rate.as_str().find("VRAM ").map(|from| {
+        (
+            from,
+            rate.as_str()[from..]
+                .find(" | ")
+                .map_or(rate.as_str().len(), |to| from + to),
+        )
+    });
+    match memory.zip(memory_ink(&v.status)) {
+        Some(((from, to), ink)) => {
+            let mut x = r.x + 10.0;
+            for (part, ink) in [
+                (&rate.as_str()[..from], WHITE),
+                (&rate.as_str()[from..to], ink),
+                (&rate.as_str()[to..], WHITE),
+            ] {
+                if !part.is_empty() {
+                    x += p.text(part, x, baseline, ty::CAPTION, ink, true);
+                }
+            }
+        }
+        None => {
+            p.text(
+                rate.as_str(),
+                r.x + 10.0,
+                baseline,
+                ty::CAPTION,
+                WHITE,
+                true,
+            );
+        }
+    }
     let mut row = 1usize;
     if let Some(specs) = specs {
         let y = baseline + HUD_DETAIL_ROW_H * row as f32;

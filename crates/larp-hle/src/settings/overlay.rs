@@ -40,6 +40,39 @@ const LATENCY_TOKENS: [&str; 4] = ["off", "reflex", "reflex_boost", "frame_warp"
 const UPSCALERS: [&str; 6] = ["dlss", "fsr", "xess", "off", "dlss-rr", "dittosr"];
 const DLSS: &str = "dlss";
 const DLSS_RR: &str = "dlss-rr";
+/// The value of a row that is not one of LMB's own settings; it is kept in `[overrides]`.
+fn own_number(id: SettingId) -> Option<u32> {
+    Some(match id {
+        SettingId::Speedometer => u32::from(larp_gpu::drive::dial()),
+        SettingId::SpeedometerSize => larp_gpu::drive::size(),
+        SettingId::SpeedometerUnit => u32::from(larp_gpu::drive::kmh()),
+        SettingId::HudShows => u32::from(larp_gpu::drive::shows()),
+        _ => return None,
+    })
+}
+
+/// The variable in `[overrides]` that holds a row which is not one of LMB's own settings, and the
+/// words that stand for its options there, where they are not the options themselves.
+fn own_variable(id: SettingId) -> Option<(&'static str, &'static [&'static str])> {
+    Some(match id {
+        SettingId::Speedometer => ("LARP_SPEEDOMETER", &["off", "digital", "analog"]),
+        SettingId::SpeedometerSize => ("LARP_SPEEDOMETER_SIZE", &[]),
+        SettingId::SpeedometerUnit => ("LARP_SPEEDOMETER_UNIT", &["mph", "kmh"]),
+        SettingId::HudShows => ("LARP_HUD_SHOWS", &["all", "vram", "fps"]),
+        _ => return None,
+    })
+}
+
+/// The option closest to `now`.
+fn nearest(values: &[&str], now: u32) -> Option<u16> {
+    let off = |v: &str| v.parse::<u32>().map_or(u32::MAX, |v| v.abs_diff(now));
+    values.iter().enumerate().min_by_key(|(_, v)| off(v)).map(|(i, _)| i as u16)
+}
+
+const SPEEDOMETER_STEPS: [&str; 3] = ["0", "1", "2"];
+const SPEEDOMETERSIZE_STEPS: [&str; 8] = ["60", "80", "100", "120", "140", "160", "180", "200"];
+const SPEEDOMETERUNIT_STEPS: [&str; 2] = ["0", "1"];
+const HUDSHOWS_STEPS: [&str; 3] = ["0", "1", "2"];
 const UPSCALER: &str = "upscaler";
 const PAD_CHORD: &str = "overlay_pad_chord";
 const DLSS_PRESET: &str = "dlss_preset";
@@ -175,6 +208,18 @@ fn link(id: SettingId) -> Link {
         },
         SettingId::HdrBrightness => Link::Kept {
             key: HDR_BRIGHTNESS, var: Some("LARP_HDR_BRIGHTNESS"), values: &HDR_BRIGHTNESS_STEPS, takes: Takes::Now,
+        },
+        SettingId::Speedometer => Link::Kept {
+            key: "larp_speedometer", var: None, values: &SPEEDOMETER_STEPS, takes: Takes::Now,
+        },
+        SettingId::SpeedometerSize => Link::Kept {
+            key: "larp_speedometer_size", var: None, values: &SPEEDOMETERSIZE_STEPS, takes: Takes::Now,
+        },
+        SettingId::SpeedometerUnit => Link::Kept {
+            key: "larp_speedometer_unit", var: None, values: &SPEEDOMETERUNIT_STEPS, takes: Takes::Now,
+        },
+        SettingId::HudShows => Link::Kept {
+            key: "larp_hud_shows", var: None, values: &HUDSHOWS_STEPS, takes: Takes::Now,
         },
         SettingId::SharpenMode => Link::Kept {
             key: "sharpen_mode", var: Some("LARP_SHARPEN_MODE"), values: &SHARPEN_MODES, takes: Takes::Now,
@@ -1214,6 +1259,10 @@ pub(super) fn apply(s: &mut State, id: SettingId, v: u16) -> Result<Takes, HostE
                 SettingId::HdrBrightness => {
                     larp_gpu::tonemap::set_brightness(kept.parse().map_err(|_| HostError::Rejected)?);
                 }
+                SettingId::Speedometer => larp_gpu::drive::set_dial(kept.parse().map_err(|_| HostError::Rejected)?),
+                SettingId::SpeedometerSize => larp_gpu::drive::set_size(kept.parse().map_err(|_| HostError::Rejected)?),
+                SettingId::SpeedometerUnit => larp_gpu::drive::set_kmh(*kept == "1"),
+                SettingId::HudShows => larp_gpu::drive::set_shows(kept.parse().map_err(|_| HostError::Rejected)?),
                 SettingId::SharpenMode => {
                     larp_gpu::sharpen::set_mode(sharpen_mode(v).ok_or(HostError::Rejected)?)
                 }
@@ -1420,6 +1469,9 @@ pub(super) fn shown(s: &State, id: SettingId) -> Option<u16> {
         Link::Template => Some(shown_template(s)),
         Link::Kept { .. } if id == SettingId::HeatHaze && larp_gpu::pipeline::heatwave_pinned_off() => Some(value::OFF),
         Link::Kept { key, var, values, .. } => {
+            if let Some(now) = own_number(id) {
+                return nearest(values, now);
+            }
             if !s.store.edited.contains(key) && let Some(v) = s.store.startup_switches.as_ref().and_then(|boot| boot.choice(id)) {
                 return Some(v);
             }
@@ -1858,6 +1910,16 @@ fn stage_lmb_persist(
     let picks: Vec<usize> = match link(id) {
         Link::Kept { key, values, .. } => {
             let kept = values.get(usize::from(v)).ok_or(HostError::Rejected)?;
+            if let Some((variable, words)) = own_variable(id) {
+                // The default needs no entry.
+                let word = words.get(usize::from(v)).unwrap_or(kept);
+                let value = (v != id.spec().default).then(|| core::LmbValue::from(*word));
+                return Ok(Some(PendingLmbEdit::Canonical {
+                    section: "overrides",
+                    key: variable,
+                    value,
+                }));
+            }
             let to = (!kept.is_empty()).then_some(*kept);
             store::set_cached_value(s, key, to);
             return Ok(Some(PendingLmbEdit::MenuValue { key, value: to }));

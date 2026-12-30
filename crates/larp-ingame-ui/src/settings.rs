@@ -290,9 +290,13 @@ pub enum SettingId {
     HdrGradeHueCorrection,
     HdrRenodxUpgrade,
     MotionBlurScale,
+    Speedometer,
+    SpeedometerSize,
+    SpeedometerUnit,
+    HudShows,
 }
 
-pub const SETTING_COUNT: usize = 207;
+pub const SETTING_COUNT: usize = 211;
 
 impl SettingId {
     pub const ALL: [SettingId; SETTING_COUNT] = [
@@ -503,6 +507,10 @@ impl SettingId {
         SettingId::HdrGradeHueCorrection,
         SettingId::HdrRenodxUpgrade,
         SettingId::MotionBlurScale,
+        SettingId::Speedometer,
+        SettingId::SpeedometerSize,
+        SettingId::SpeedometerUnit,
+        SettingId::HudShows,
     ];
 
     pub const fn index(self) -> usize {
@@ -3064,6 +3072,62 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         blurb: [
             "Scales motion blur shutter length when Motion Blur is on.",
             "Changes apply straight away.",
+        ],
+    },
+    SettingSpec {
+        id: SettingId::Speedometer,
+        label: "Speedometer",
+        home: Tab::OverlayHud,
+        advanced: false,
+        when: When::Now,
+        control: Control::Choice,
+        options: &["Off", "Digital", "Analog"],
+        default: 0,
+        blurb: [
+            "Shows your speed in the bottom right corner while you drive.",
+            "Shown while this row is selected. Applies live.",
+        ],
+    },
+    SettingSpec {
+        id: SettingId::SpeedometerSize,
+        label: "Speedometer Size (%)",
+        home: Tab::OverlayHud,
+        advanced: false,
+        when: When::Now,
+        control: Control::Slider,
+        options: &["60", "80", "100", "120", "140", "160", "180", "200"],
+        default: 2,
+        blurb: [
+            "Size of the speedometer in percent. 100 is the default.",
+            "Applies live.",
+        ],
+    },
+    SettingSpec {
+        id: SettingId::SpeedometerUnit,
+        label: "Speedometer Unit",
+        home: Tab::OverlayHud,
+        advanced: false,
+        when: When::Now,
+        control: Control::Choice,
+        options: &["mph", "km/h"],
+        default: 0,
+        blurb: [
+            "Miles or kilometres per hour.",
+            "Applies live.",
+        ],
+    },
+    SettingSpec {
+        id: SettingId::HudShows,
+        label: "Compact Line Shows",
+        home: Tab::OverlayHud,
+        advanced: false,
+        when: When::Now,
+        control: Control::Choice,
+        options: &["Everything", "FPS + VRAM", "FPS"],
+        default: 0,
+        blurb: [
+            "What the compact performance overlay shows. F9 toggles it.",
+            "The speedometer has its own rows. Applies live.",
         ],
     },
 ];

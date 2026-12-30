@@ -18,6 +18,7 @@ use crate::input::{Action, BACKSPACE, Device, Dir, InputController, InputEvent, 
 use crate::paint::{self, ROW_H, View};
 use crate::prewarm::{Prewarm, PrewarmReport};
 use crate::restart::{PendingSet, RestartTracker};
+use crate::speedo::Gauge;
 use crate::settings::{
     Control, IdSet, Rows, SETTING_COUNT, SettingId, Settings, Tab, When, row_disabled_reason, value,
 };
@@ -366,6 +367,7 @@ pub struct OverlayShell {
     ach_filter: AchievementFilter,
     ach_scroll_px: f32,
     ach_scroll_manual: bool,
+    gauge: Option<Gauge>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -437,6 +439,7 @@ impl OverlayShell {
             ach_filter: AchievementFilter::All,
             ach_scroll_px: 0.0,
             ach_scroll_manual: false,
+            gauge: None,
         }
     }
 
@@ -1626,6 +1629,12 @@ impl OverlayShell {
             && (self.hud_hidden || self.hud_vis.resting_at(0.0, t))
             && !self.hint.active(t)
             && !toasting
+            && self.gauge.is_none()
+    }
+
+    /// Sets what the speedometer shows; `None` hides it.
+    pub fn set_gauge(&mut self, gauge: Option<Gauge>) {
+        self.gauge = gauge.filter(Gauge::visible);
     }
 
     fn flash_level(&self, id: SettingId) -> f32 {
@@ -1739,6 +1748,7 @@ impl OverlayShell {
             ach_toast: self.ach_toast.current,
             ach_toast_level: self.ach_toast.level(t),
             footer_slot_base: self.footer_slot_base(),
+            gauge: self.gauge,
         }
     }
 
@@ -1758,6 +1768,10 @@ impl OverlayShell {
         let mut error = None;
         if !self.is_idle() {
             text.set_scale(ui_scale(spec.width, spec.height));
+            if text.overflowed() {
+                // Many sizes of the speedometer have been used: start a new glyph atlas.
+                text.start_generation();
+            }
             let view = self.view();
             let mut p = Painter::new(packet, text);
             paint::overlay_with_achievements(&mut p, &view, Some(&self.achievements));

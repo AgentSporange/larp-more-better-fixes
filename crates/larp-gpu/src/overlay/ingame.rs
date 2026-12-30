@@ -856,7 +856,7 @@ fn publish(state: Option<&Ingame>) {
     let failed = FAILED.load(Relaxed);
     let (wanted, open, tick_active, pad_chord) = state.map_or((false, false, false, true), |o| {
         PREWARM_LIVE.store(!failed && o.shell.prewarm_visible(), Release);
-        let wanted = !failed && !o.shell.is_idle();
+        let wanted = !failed && (!o.shell.is_idle() || crate::drive::wanted());
         let open = !failed && o.shell.sheet_state() == SheetState::Open;
         let tick_active = (!failed && o.shell.needs_tick()) || !o.queued.is_empty();
         (wanted, open, tick_active, o.shell.settings().is_on(SettingId::PadChord))
@@ -981,6 +981,17 @@ impl Ingame {
         if !replays.is_empty() {
             self.queued = replays;
         }
+        // The speedometer is shown while one of its rows in F10 is selected.
+        let trying = self.shell.sheet_state() == SheetState::Open
+            && matches!(
+                self.shell.focused(),
+                Some(
+                    SettingId::Speedometer
+                        | SettingId::SpeedometerSize
+                        | SettingId::SpeedometerUnit
+                )
+            );
+        self.shell.set_gauge(crate::drive::gauge(t, trying));
         if self.shell.is_idle() {
             return Ok(None);
         }

@@ -4710,6 +4710,19 @@ pub(crate) extern "system" fn mip_eligible(class: u64, slot: u64, job: u64, targ
     result
 }
 
+/// Connects the speedometer and the clock of a benchmark drive (`larp_gpu::drive`) with the title:
+/// its own speed, which is only read, the position of its camera, and the state of the player.
+pub fn drive_display(blake3_hex: &str, base: usize) {
+    let speed = larp_game::hooks::hooks(blake3_hex)
+        .and_then(|h| h.mip_counts)
+        .map(|m| base + m.motion + 0x10);
+    larp_gpu::drive::install(
+        speed,
+        || latest_camera().map(|c| [c.matrix[3][0], c.matrix[3][1], c.matrix[3][2]]),
+        larp_hle::vehicle::rider,
+    );
+}
+
 /// In place of `tex_stream_budget_lower_caps(&saved, shortfall, lo, hi)`.
 pub(crate) extern "system" fn mip_lower_caps(saved: u64, shortfall: u64, lo: u64, hi: u64) -> u64 {
     let at = LOWER_CAPS_ORIGINAL.load(Ordering::Acquire);

@@ -204,3 +204,15 @@ The bundled launchers clear unknown inherited `LARP_*` variables and keep allowl
 | `LARP_XESS_FG` | `off`, `2`, `3`, `4` | `off` | Requests Intel XeSS Frame Generation when the required libraries and hardware are available. |
 | `LARP_CHARGRAPH_FUSE` | `0`, `1` | `1` | Runs a recognised character network as two compute dispatches. With `0`, or for any network it does not recognise, the title runs its own steps. |
 | `LARP_VIGNETTE` / `LARP_DOF` | `0`, `1` | on | `0` disables the corresponding vignette or depth-of-field effect. |
+
+### Fixes and Options
+
+Every switch in this section is off by default. [docs/fixes-and-options.md](fixes-and-options.md) says where each comes from, what was measured, and which ones to combine.
+
+| Variable | Values | Default | Description |
+|---|---|---|---|
+| `LARP_SPEEDOMETER` | `digital`, `analog` | unset (off) | Shows the speed in the bottom right corner while the player sits in a vehicle. `F10` → **Speedometer** changes it live. |
+| `LARP_SPEEDOMETER_SIZE` | `40` .. `300` (percent) | `100` | Size of the speedometer. `F10` → **Speedometer Size (%)** offers 60 to 200. |
+| `LARP_SPEEDOMETER_UNIT` | `mph`, `kmh` | `mph` | Unit of the speedometer. Also in `F10`. |
+| `LARP_HUD_SHOWS` | `vram`, `fps` | unset (everything) | Shortens the compact performance line to the frame rate and the video memory, or to the frame rate alone. Also `F10` → **Compact Line Shows**. |
+| `LARP_DRIVE_HUD` | `<name>:<minutes>` | unset | Times a benchmark drive and shows its name and the time left. The clock starts when the vehicle moves and stops in menus. A name may end in ` \| <what to watch>`. |

@@ -7,11 +7,14 @@ const PAD: u32 = 1;
 
 pub static INTER_REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
 pub static INTER_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold.ttf");
+/// Tektur, slanted, for the speedometer: a subset of capitals, digits and a few signs.
+pub static DIAL: &[u8] = include_bytes!("../assets/fonts/Dial.ttf");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Weight {
     Regular,
     Semibold,
+    Dial,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -133,7 +136,7 @@ impl GlyphAtlas {
 }
 
 pub struct TextSystem {
-    fonts: [Font; 2],
+    fonts: [Font; 3],
     cache: HashMap<(Weight, u32, char), AtlasGlyph>,
     atlas: GlyphAtlas,
     overflowed: bool,
@@ -163,7 +166,7 @@ impl TextSystem {
             .expect("embedded Inter parses")
         };
         Self {
-            fonts: [load(INTER_REGULAR), load(INTER_SEMIBOLD)],
+            fonts: [load(INTER_REGULAR), load(INTER_SEMIBOLD), load(DIAL)],
             cache: HashMap::with_capacity(1024),
             atlas: GlyphAtlas::new(),
             overflowed: false,
@@ -199,6 +202,7 @@ impl TextSystem {
         match weight {
             Weight::Regular => &self.fonts[0],
             Weight::Semibold => &self.fonts[1],
+            Weight::Dial => &self.fonts[2],
         }
     }
 

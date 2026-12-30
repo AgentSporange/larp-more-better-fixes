@@ -13,6 +13,7 @@ pub mod restart;
 pub mod settings;
 pub mod shell;
 pub mod showcase;
+pub mod speedo;
 pub mod telemetry;
 pub mod truth;
 
